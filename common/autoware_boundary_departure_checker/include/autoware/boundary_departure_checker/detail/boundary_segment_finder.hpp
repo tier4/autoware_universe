@@ -39,6 +39,26 @@ Side<ProjectionsToBound> get_closest_boundary_segments_from_side(
   const FootprintSideSegmentsArray & footprints_sides);
 
 /**
+ * @brief Calculate closest projections to road boundaries, with a separate footprint for low
+ * boundaries.
+ * @details At each trajectory point, separate_by_height splits the boundary segments of each side.
+ * A low segment is measured from the low boundary footprint, and a tall segment is measured from
+ * the original footprint. The projection with the smaller lateral distance is kept.
+ * @param[in] ego_pred_traj predicted trajectory
+ * @param[in] boundaries R-tree indexed boundary segments
+ * @param[in] footprints_sides list of side segments for each original footprint
+ * @param[in] low_boundary_footprints_sides list of side segments for each low boundary footprint,
+ * with the same size as footprints_sides
+ * @param[in] height_threshold_m height below which a segment is low, 0.0 turns this off [m]
+ * @return closest projections to boundaries for both sides
+ */
+Side<ProjectionsToBound> get_closest_boundary_segments_from_side(
+  const TrajectoryPoints & ego_pred_traj, const BoundarySegmentsBySide & boundaries,
+  const FootprintSideSegmentsArray & footprints_sides,
+  const FootprintSideSegmentsArray & low_boundary_footprints_sides,
+  const double height_threshold_m);
+
+/**
  * @brief Check if a boundary segment is closer to the reference ego side than the opposite side.
  * @param[in] boundary_segment boundary segment to check
  * @param[in] ego_side_ref_segment reference side of the ego vehicle
