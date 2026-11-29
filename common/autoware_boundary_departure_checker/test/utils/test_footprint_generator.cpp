@@ -19,6 +19,7 @@
 
 #include <gtest/gtest.h>
 
+#include <limits>
 #include <vector>
 
 namespace autoware::boundary_departure_checker
@@ -266,7 +267,7 @@ TEST_F(FootprintGeneratorTest, TestGetSidesFromFootprints)
 TEST_F(FootprintGeneratorTest, TestIsValidOffset)
 {
   // 1-line summary: Verifies that an offset is valid only while the footprint length and width
-  // stay more than zero.
+  // stay finite and more than zero.
 
   // Arrange: the vehicle is 4.89 m long (1.0 + 2.79 + 1.1) and 4.268 m wide (1.64 + 2.5 + 0.128).
   FootprintOffset expand_and_shrink;
@@ -289,6 +290,12 @@ TEST_F(FootprintGeneratorTest, TestIsValidOffset)
   negative_length.front_m = -3.0;
   negative_length.rear_m = -2.0;
 
+  FootprintOffset infinite_length;  // a YAML .inf value
+  infinite_length.front_m = std::numeric_limits<double>::infinity();
+
+  FootprintOffset infinite_width;
+  infinite_width.left_m = std::numeric_limits<double>::infinity();
+
   // Act & Assert:
   EXPECT_TRUE(footprints::is_valid_offset(vehicle_info_, FootprintOffset{}));
   EXPECT_TRUE(footprints::is_valid_offset(vehicle_info_, expand_and_shrink));
@@ -296,6 +303,8 @@ TEST_F(FootprintGeneratorTest, TestIsValidOffset)
   EXPECT_FALSE(footprints::is_valid_offset(vehicle_info_, negative_width));
   EXPECT_TRUE(footprints::is_valid_offset(vehicle_info_, small_length));
   EXPECT_FALSE(footprints::is_valid_offset(vehicle_info_, negative_length));
+  EXPECT_FALSE(footprints::is_valid_offset(vehicle_info_, infinite_length));
+  EXPECT_FALSE(footprints::is_valid_offset(vehicle_info_, infinite_width));
 }
 
 TEST_F(FootprintGeneratorTest, TestFootprintOffsetMovesEachSide)
