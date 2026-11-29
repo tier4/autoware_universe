@@ -40,15 +40,18 @@ MarkerArray create_pose_alignment_markers(
 
 /**
  * @brief Create debug markers for boundary departure.
- * @param[in] departure_data data about the departure check
- * @param[in] curr_time current time
- * @param[in] base_link_z z-coordinate of the base_link
+ * @param[in] hysteresis_state hysteresis state that holds the critical departures
+ * @param[in] footprints original footprints along the trajectory
+ * @param[in] low_boundary_footprints footprints with the low boundary offset along the trajectory
+ * @param[in] aligned_count number of leading footprints that the ego pose alignment changes
+ * @param[in] ego_state current ego dynamic state
+ * @param[in] enable_developer_marker true to add the developer markers, such as both footprints
  * @return array of markers for visualization
  */
 MarkerArray create_debug_markers(
   const HysteresisState & hysteresis_state, const footprints::Footprints & footprints,
-  const size_t aligned_count, const EgoDynamicState & ego_state,
-  const bool enable_developer_marker);
+  const footprints::Footprints & low_boundary_footprints, const size_t aligned_count,
+  const EgoDynamicState & ego_state, const bool enable_developer_marker);
 }  // namespace autoware::boundary_departure_checker::debug
 
 #endif  // AUTOWARE__BOUNDARY_DEPARTURE_CHECKER__DETAIL__DEBUG_HPP_

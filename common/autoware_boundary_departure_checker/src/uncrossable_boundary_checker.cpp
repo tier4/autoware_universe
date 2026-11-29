@@ -110,7 +110,8 @@ DepartureResult UncrossableBoundaryChecker::update_departure_status(
   }
 
   result.debug_markers = debug::create_debug_markers(
-    state, footprints, expected_alignment.align_count, ego_state, param_.enable_developer_marker);
+    state, footprints, low_boundary_footprints, expected_alignment.align_count, ego_state,
+    param_.enable_developer_marker);
   return result;
 }
 
