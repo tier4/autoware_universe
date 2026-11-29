@@ -40,7 +40,8 @@ UncrossableBoundaryDepartureParam create_default_param()
 }
 
 UncrossableBoundaryChecker create_default_checker(
-  const UncrossableBoundaryDepartureParam & param = create_default_param())
+  const UncrossableBoundaryDepartureParam & param = create_default_param(),
+  const double border_z = 0.0)
 {
   // 1. Setup Vehicle Info (Standard Sedan Size)
   auto vehicle_info = autoware::vehicle_info_utils::createVehicleInfo(
@@ -58,8 +59,8 @@ UncrossableBoundaryChecker create_default_checker(
 
   // 2. Create a LaneletMap with a straight road border at Y = 2.0
   auto map = std::make_shared<lanelet::LaneletMap>();
-  lanelet::Point3d p1(lanelet::utils::getId(), -100.0, 2.0, 0.0);
-  lanelet::Point3d p2(lanelet::utils::getId(), 100.0, 2.0, 0.0);
+  lanelet::Point3d p1(lanelet::utils::getId(), -100.0, 2.0, border_z);
+  lanelet::Point3d p2(lanelet::utils::getId(), 100.0, 2.0, border_z);
   lanelet::LineString3d boundary_ls(lanelet::utils::getId(), {p1, p2});
   boundary_ls.attributes()[lanelet::AttributeName::Type] = "road_border";
   map->add(boundary_ls);
@@ -406,5 +407,75 @@ TEST(UncrossableBoundaryCheckerTest, TestInvalidFootprintOffsetThrowsOnUpdate)
   param.low_boundary.footprint_offset.front_m = -5.0;
 
   EXPECT_THROW(checker.update_parameters(param), std::invalid_argument);
+}
+
+// clang-format off
+/**
+ * Low boundary footprint tests:
+ *
+ *    Y ^
+ *  2.0 +----------------------------------  road border, z set by each test
+ *      |  : 0.18 m from the original footprint, 0.28 m with the left offset of -0.1 m
+ * 1.82 +----------------------------------  left side of the original footprint
+ *      |
+ * -1.5 |  >>> stopped trajectory           ---> X
+ *
+ * The left side is at Y = -1.5 + 0.82 + 2.5 = 1.82 (half of the tread plus the left overhang).
+ * The test vehicle is 0.128 m high, and the checker skips a border that is 0.128 m or more above
+ * ego. So the tall border is at z = 0.1 and the height threshold is 0.05 m.
+ */
+// clang-format on
+TEST(UncrossableBoundaryCheckerTest, TestLowBoundaryUsesFootprintOffset)
+{
+  // Arrange: a border at the ego z has a height of 0.0 m, lower than the 0.05 m threshold.
+  auto param = create_default_param();
+  param.low_boundary.height_threshold_m = 0.05;
+  param.low_boundary.footprint_offset.left_m = -0.1;
+  auto checker = create_default_checker(param, 0.0);
+  const auto traj = create_trajectory(0.0, -1.5, 0.0);
+  const auto ego_state = create_ego_state(traj, 0.0);
+
+  // Act:
+  HysteresisState state;
+  const auto result = checker.update_departure_status(traj, ego_state, state);
+
+  // Assert: the left side moves to Y = 1.72, so the distance is 2.0 - 1.72 = 0.28.
+  EXPECT_NEAR(result.lat_dist_to_uncrossable_bound, 0.28, 1e-6);
+}
+
+TEST(UncrossableBoundaryCheckerTest, TestTallBoundaryUsesOriginalFootprint)
+{
+  // Arrange: a border at z = 0.1 has a height of 0.1 m, not lower than the 0.05 m threshold.
+  auto param = create_default_param();
+  param.low_boundary.height_threshold_m = 0.05;
+  param.low_boundary.footprint_offset.left_m = -0.1;
+  auto checker = create_default_checker(param, 0.1);
+  const auto traj = create_trajectory(0.0, -1.5, 0.0);
+  const auto ego_state = create_ego_state(traj, 0.0);
+
+  // Act:
+  HysteresisState state;
+  const auto result = checker.update_departure_status(traj, ego_state, state);
+
+  // Assert: the left side stays at Y = 1.82, so the distance is 2.0 - 1.82 = 0.18.
+  EXPECT_NEAR(result.lat_dist_to_uncrossable_bound, 0.18, 1e-6);
+}
+
+TEST(UncrossableBoundaryCheckerTest, TestZeroHeightThresholdUsesOriginalFootprint)
+{
+  // Arrange: the same border at the ego z as the low boundary test, but with a threshold of 0.0.
+  auto param = create_default_param();
+  param.low_boundary.height_threshold_m = 0.0;
+  param.low_boundary.footprint_offset.left_m = -0.1;
+  auto checker = create_default_checker(param, 0.0);
+  const auto traj = create_trajectory(0.0, -1.5, 0.0);
+  const auto ego_state = create_ego_state(traj, 0.0);
+
+  // Act:
+  HysteresisState state;
+  const auto result = checker.update_departure_status(traj, ego_state, state);
+
+  // Assert: the low boundary check is off, so the distance is 2.0 - 1.82 = 0.18.
+  EXPECT_NEAR(result.lat_dist_to_uncrossable_bound, 0.18, 1e-6);
 }
 }  // namespace autoware::boundary_departure_checker
