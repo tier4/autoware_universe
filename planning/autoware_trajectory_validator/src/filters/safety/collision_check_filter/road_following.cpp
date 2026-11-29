@@ -218,21 +218,21 @@ const std::vector<LaneChain> & RoadFollowingChecker::chains() const
   return chains_;
 }
 
-// Red stub for step 7. The green step replaces it.
 bool is_cache_valid(
-  [[maybe_unused]] const std::optional<CheckerCache> & cache,
-  [[maybe_unused]] const LaneletRoute::ConstSharedPtr & route,
-  [[maybe_unused]] const std::shared_ptr<const lanelet::LaneletMap> & lanelet_map)
+  const std::optional<CheckerCache> & cache, const LaneletRoute::ConstSharedPtr & route,
+  const std::shared_ptr<const lanelet::LaneletMap> & lanelet_map)
 {
-  return false;
+  // The pointers tell a new message from an old one. A failed build stays valid, so create does
+  // not run again in each cycle for the same inputs.
+  return cache.has_value() && cache->route == route && cache->lanelet_map == lanelet_map;
 }
 
-// Red stub for step 7. The green step replaces it.
 CheckerCache build_cache(
-  [[maybe_unused]] const LaneletRoute::ConstSharedPtr & route,
-  [[maybe_unused]] const std::shared_ptr<const lanelet::LaneletMap> & lanelet_map,
-  [[maybe_unused]] const lanelet::routing::RoutingGraphConstPtr & routing_graph)
+  const LaneletRoute::ConstSharedPtr & route,
+  const std::shared_ptr<const lanelet::LaneletMap> & lanelet_map,
+  const lanelet::routing::RoutingGraphConstPtr & routing_graph)
 {
-  return CheckerCache{nullptr, nullptr, tl::make_unexpected(std::string("not implemented"))};
+  return CheckerCache{
+    route, lanelet_map, RoadFollowingChecker::create(route, lanelet_map, routing_graph)};
 }
 }  // namespace autoware::trajectory_validator::plugin::safety::road_following
