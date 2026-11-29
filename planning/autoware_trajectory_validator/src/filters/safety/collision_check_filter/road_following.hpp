@@ -28,6 +28,7 @@
 
 #include <cstddef>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -117,6 +118,36 @@ private:
 
   std::vector<LaneChain> chains_;
 };
+
+/**
+ * @brief The checker of one route and one map, or the reason that its build failed.
+ * @details The cache keeps the route and the map, so both stay alive, and a new object cannot get
+ * the address of a kept one. A failed build stays in the cache until the route or the map changes.
+ */
+struct CheckerCache
+{
+  LaneletRoute::ConstSharedPtr route;
+  std::shared_ptr<const lanelet::LaneletMap> lanelet_map;
+  tl::expected<RoadFollowingChecker, std::string> checker;
+};
+
+/**
+ * @brief Test if the cache holds the checker of this route and this map.
+ * @details No cache means that the checker is not built yet. It is not a failure.
+ * @return True when the cache exists and holds the same route pointer and the same map pointer.
+ */
+[[nodiscard]] bool is_cache_valid(
+  const std::optional<CheckerCache> & cache, const LaneletRoute::ConstSharedPtr & route,
+  const std::shared_ptr<const lanelet::LaneletMap> & lanelet_map);
+
+/**
+ * @brief Build the checker with RoadFollowingChecker::create, and keep the result with its inputs.
+ * @return The cache. Its checker holds the reason when create fails.
+ */
+[[nodiscard]] CheckerCache build_cache(
+  const LaneletRoute::ConstSharedPtr & route,
+  const std::shared_ptr<const lanelet::LaneletMap> & lanelet_map,
+  const lanelet::routing::RoutingGraphConstPtr & routing_graph);
 }  // namespace autoware::trajectory_validator::plugin::safety::road_following
 
 #endif  // FILTERS__SAFETY__COLLISION_CHECK_FILTER__ROAD_FOLLOWING_HPP_
