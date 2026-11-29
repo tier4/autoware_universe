@@ -87,7 +87,7 @@ Footprints generate(
  * @brief Check that a footprint offset keeps a valid footprint polygon.
  * @param[in] vehicle_info information about the vehicle
  * @param[in] offset offset of each side of the footprint
- * @return true if the footprint length and width stay more than zero
+ * @return true if the footprint length and width stay finite and more than zero
  */
 [[nodiscard]] bool is_valid_offset(
   const vehicle_info_utils::VehicleInfo & vehicle_info, const FootprintOffset & offset);

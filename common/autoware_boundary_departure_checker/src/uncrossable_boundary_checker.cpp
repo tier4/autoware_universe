@@ -37,7 +37,7 @@ UncrossableBoundaryDepartureParam validate_param(
   if (!footprints::is_valid_offset(vehicle_info, param.low_boundary.footprint_offset)) {
     throw std::invalid_argument(
       "UncrossableBoundaryChecker: low_boundary.footprint_offset makes the footprint length or "
-      "width zero or negative.");
+      "width zero, negative, or not finite.");
   }
   return param;
 }

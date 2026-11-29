@@ -16,6 +16,7 @@
 
 #include <angles/angles.h>
 
+#include <cmath>
 #include <vector>
 
 namespace autoware::boundary_departure_checker::footprints
@@ -155,7 +156,7 @@ bool is_valid_offset(
     offset_info.front_overhang_m + offset_info.wheel_base_m + offset_info.rear_overhang_m;
   const auto width =
     offset_info.wheel_tread_m + offset_info.left_overhang_m + offset_info.right_overhang_m;
-  return length > 0.0 && width > 0.0;
+  return std::isfinite(length) && std::isfinite(width) && length > 0.0 && width > 0.0;
 }
 
 // clang-format off
