@@ -809,8 +809,9 @@ TEST(CheckerCache, NoCacheIsNotValid)
 {
   const auto test_map = make_lane_shift_map();
 
-  EXPECT_FALSE(road_following::is_cache_valid(
-    std::nullopt, make_route_ptr({{1}, {2}, {4}}), test_map.map_ptr()));
+  EXPECT_FALSE(
+    road_following::is_cache_valid(
+      std::nullopt, make_route_ptr({{1}, {2}, {4}}), test_map.map_ptr()));
 }
 
 TEST(CheckerCache, SameRouteAndMapIsValid)
@@ -829,8 +830,8 @@ TEST(CheckerCache, NewRouteIsNotValid)
   const std::optional<road_following::CheckerCache> cache =
     make_cache(make_route_ptr({{1}, {2}, {4}}), test_map);
 
-  EXPECT_FALSE(road_following::is_cache_valid(
-    cache, make_route_ptr({{1}, {2}, {4}}), test_map.map_ptr()));
+  EXPECT_FALSE(
+    road_following::is_cache_valid(cache, make_route_ptr({{1}, {2}, {4}}), test_map.map_ptr()));
 }
 
 TEST(CheckerCache, NewMapIsNotValid)
@@ -850,7 +851,8 @@ TEST(CheckerCache, BuildKeepsInputsAndChecker)
   const auto test_map = make_lane_shift_map();
   const auto route = make_route_ptr({{1}, {2}, {4}});
 
-  const auto cache = road_following::build_cache(route, test_map.map_ptr(), test_map.routing_graph());
+  const auto cache =
+    road_following::build_cache(route, test_map.map_ptr(), test_map.routing_graph());
 
   EXPECT_EQ(cache.route, route);
   EXPECT_EQ(cache.lanelet_map, test_map.map_ptr());
