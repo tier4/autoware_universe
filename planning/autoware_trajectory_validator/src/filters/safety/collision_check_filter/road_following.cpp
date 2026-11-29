@@ -217,4 +217,22 @@ const std::vector<LaneChain> & RoadFollowingChecker::chains() const
 {
   return chains_;
 }
+
+// Red stub for step 7. The green step replaces it.
+bool is_cache_valid(
+  [[maybe_unused]] const std::optional<CheckerCache> & cache,
+  [[maybe_unused]] const LaneletRoute::ConstSharedPtr & route,
+  [[maybe_unused]] const std::shared_ptr<const lanelet::LaneletMap> & lanelet_map)
+{
+  return false;
+}
+
+// Red stub for step 7. The green step replaces it.
+CheckerCache build_cache(
+  [[maybe_unused]] const LaneletRoute::ConstSharedPtr & route,
+  [[maybe_unused]] const std::shared_ptr<const lanelet::LaneletMap> & lanelet_map,
+  [[maybe_unused]] const lanelet::routing::RoutingGraphConstPtr & routing_graph)
+{
+  return CheckerCache{nullptr, nullptr, tl::make_unexpected(std::string("not implemented"))};
+}
 }  // namespace autoware::trajectory_validator::plugin::safety::road_following

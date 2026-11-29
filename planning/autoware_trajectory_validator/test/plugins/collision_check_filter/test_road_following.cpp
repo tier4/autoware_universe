@@ -35,6 +35,7 @@
 #include <cstdint>
 #include <map>
 #include <memory>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -791,6 +792,86 @@ TEST(IsRoadFollowing, EgoNotOnRouteGivesFalse)
   const auto trajectory = make_straight_path(5.0, -2.0 * k_half_width, 40);
 
   EXPECT_FALSE(checker.is_road_following(trajectory, RoadFollowingParams{}));
+}
+
+// Returns the cache of `route` on `test_map`, built without build_cache, so the is_cache_valid
+// tests do not depend on it.
+road_following::CheckerCache make_cache(
+  const LaneletRoute::ConstSharedPtr & route, const TestMap & test_map)
+{
+  return road_following::CheckerCache{
+    route, test_map.map_ptr(),
+    road_following::RoadFollowingChecker::create(
+      route, test_map.map_ptr(), test_map.routing_graph())};
+}
+
+TEST(CheckerCache, NoCacheIsNotValid)
+{
+  const auto test_map = make_lane_shift_map();
+
+  EXPECT_FALSE(road_following::is_cache_valid(
+    std::nullopt, make_route_ptr({{1}, {2}, {4}}), test_map.map_ptr()));
+}
+
+TEST(CheckerCache, SameRouteAndMapIsValid)
+{
+  const auto test_map = make_lane_shift_map();
+  const auto route = make_route_ptr({{1}, {2}, {4}});
+  const std::optional<road_following::CheckerCache> cache = make_cache(route, test_map);
+
+  EXPECT_TRUE(road_following::is_cache_valid(cache, route, test_map.map_ptr()));
+}
+
+TEST(CheckerCache, NewRouteIsNotValid)
+{
+  // A new route message is a new route, also with the same lanelets.
+  const auto test_map = make_lane_shift_map();
+  const std::optional<road_following::CheckerCache> cache =
+    make_cache(make_route_ptr({{1}, {2}, {4}}), test_map);
+
+  EXPECT_FALSE(road_following::is_cache_valid(
+    cache, make_route_ptr({{1}, {2}, {4}}), test_map.map_ptr()));
+}
+
+TEST(CheckerCache, NewMapIsNotValid)
+{
+  // A new map object is a new map, also with the same lanelets.
+  const auto test_map = make_lane_shift_map();
+  const auto new_map = make_lane_shift_map();
+  const auto route = make_route_ptr({{1}, {2}, {4}});
+  const std::optional<road_following::CheckerCache> cache = make_cache(route, test_map);
+
+  EXPECT_FALSE(road_following::is_cache_valid(cache, route, new_map.map_ptr()));
+}
+
+TEST(CheckerCache, BuildKeepsInputsAndChecker)
+{
+  // The route {1}, {2}, {4} gives two chains (LaneShiftRouteGivesTwoChains).
+  const auto test_map = make_lane_shift_map();
+  const auto route = make_route_ptr({{1}, {2}, {4}});
+
+  const auto cache = road_following::build_cache(route, test_map.map_ptr(), test_map.routing_graph());
+
+  EXPECT_EQ(cache.route, route);
+  EXPECT_EQ(cache.lanelet_map, test_map.map_ptr());
+  ASSERT_TRUE(cache.checker.has_value()) << cache.checker.error();
+  EXPECT_EQ(cache.checker->chains().size(), 2U);
+}
+
+TEST(CheckerCache, FailedBuildStaysValid)
+{
+  // create fails for a route lanelet that is not in the map (ListErrorIsPassedOn). The cache
+  // keeps the reason and stays valid for the same route and map, so no rebuild runs.
+  TestMap test_map;
+  test_map.add_straight_lanelet(1, 0.0, 10.0);
+  const auto route = make_route_ptr({{1}, {99}});
+
+  const std::optional<road_following::CheckerCache> cache =
+    road_following::build_cache(route, test_map.map_ptr(), test_map.routing_graph());
+
+  ASSERT_FALSE(cache->checker.has_value());
+  EXPECT_EQ(cache->checker.error(), "route lanelet 99 is not in the map");
+  EXPECT_TRUE(road_following::is_cache_valid(cache, route, test_map.map_ptr()));
 }
 }  // namespace
 }  // namespace autoware::trajectory_validator::plugin::safety
