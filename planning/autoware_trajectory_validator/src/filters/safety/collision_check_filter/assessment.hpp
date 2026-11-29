@@ -42,7 +42,7 @@ DracArtifact assess(
   const trajectory::EgoTrajectoryCache & ego_trajectory_cache,
   const trajectory::ObjectTrajectoryCache & object_trajectory_cache,
   const autoware_vehicle_msgs::msg::TurnIndicatorsCommand & ego_turn_indicator,
-  const nav_msgs::msg::Odometry & odometry,
+  bool is_road_following, const nav_msgs::msg::Odometry & odometry,
   const autoware_perception_msgs::msg::PredictedObjects & predicted_objects,
   const lanelet::LaneletMap & lanelet_map, StopTrackers & stop_trackers,
   const DracParamMap & drac_param_map, const GlobalParams & global_params);

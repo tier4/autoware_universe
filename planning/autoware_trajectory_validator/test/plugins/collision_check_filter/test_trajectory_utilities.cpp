@@ -184,7 +184,8 @@ TrajectoryData create_trajectory_data(
 }
 
 DracArtifact assess_stationary_collision(
-  const DracParams & drac_params, const uint8_t turn_indicator_command)
+  const DracParams & drac_params, const uint8_t turn_indicator_command,
+  const bool is_road_following)
 {
   CandidateTrajectory candidate_trajectory;
   candidate_trajectory.points = create_straight_trajectory_points({0.0, 0.0});
@@ -221,8 +222,8 @@ DracArtifact assess_stationary_collision(
   const lanelet::LaneletMap lanelet_map;
 
   return collision_timing_assessment::assess(
-    ego_trajectory_cache, object_trajectory_cache, turn_indicator, odometry, predicted_objects,
-    lanelet_map, stop_trackers, drac_param_map, GlobalParams{});
+    ego_trajectory_cache, object_trajectory_cache, turn_indicator, is_road_following, odometry,
+    predicted_objects, lanelet_map, stop_trackers, drac_param_map, GlobalParams{});
 }
 
 }  // namespace
@@ -252,12 +253,14 @@ TEST(CollisionTimingAssessmentTest, ConstantCurvatureUsesObjectEarlierJudgementB
   params.map_based.enable_assessment = false;
 
   EXPECT_THROW(
-    assess_stationary_collision(params, autoware_vehicle_msgs::msg::TurnIndicatorsCommand::DISABLE),
+    assess_stationary_collision(
+      params, autoware_vehicle_msgs::msg::TurnIndicatorsCommand::DISABLE, true),
     std::invalid_argument);
 
   params.pet_margin.object_earlier_judgement_bias = 0.0;
   const auto artifact =
-    assess_stationary_collision(params, autoware_vehicle_msgs::msg::TurnIndicatorsCommand::DISABLE);
+    assess_stationary_collision(
+      params, autoware_vehicle_msgs::msg::TurnIndicatorsCommand::DISABLE, true);
   EXPECT_TRUE(artifact.evaluations.empty());
 }
 
@@ -271,12 +274,14 @@ TEST(CollisionTimingAssessmentTest, EgoPrioritizedMapBasedUsesObjectEarlierJudge
   params.map_based.ego_prioritized_object_earlier.enable_assessment = false;
 
   EXPECT_THROW(
-    assess_stationary_collision(params, autoware_vehicle_msgs::msg::TurnIndicatorsCommand::DISABLE),
+    assess_stationary_collision(
+      params, autoware_vehicle_msgs::msg::TurnIndicatorsCommand::DISABLE, true),
     std::invalid_argument);
 
   params.pet_margin.object_earlier_judgement_bias = 0.0;
   const auto artifact =
-    assess_stationary_collision(params, autoware_vehicle_msgs::msg::TurnIndicatorsCommand::DISABLE);
+    assess_stationary_collision(
+      params, autoware_vehicle_msgs::msg::TurnIndicatorsCommand::DISABLE, true);
   EXPECT_TRUE(artifact.evaluations.empty());
 }
 
@@ -290,18 +295,53 @@ TEST(CollisionTimingAssessmentTest, ObjectPrioritizedMapBasedUsesObjectEarlierJu
   params.map_based.object_prioritized_object_earlier.enable_assessment = true;
 
   const auto ego_earlier_artifact = assess_stationary_collision(
-    params, autoware_vehicle_msgs::msg::TurnIndicatorsCommand::ENABLE_LEFT);
+    params, autoware_vehicle_msgs::msg::TurnIndicatorsCommand::ENABLE_LEFT, false);
   EXPECT_TRUE(ego_earlier_artifact.evaluations.empty());
 
   params.pet_margin.object_earlier_judgement_bias = 0.0;
   const auto object_earlier_artifact = assess_stationary_collision(
-    params, autoware_vehicle_msgs::msg::TurnIndicatorsCommand::ENABLE_LEFT);
+    params, autoware_vehicle_msgs::msg::TurnIndicatorsCommand::ENABLE_LEFT, false);
   ASSERT_EQ(object_earlier_artifact.evaluations.size(), 1U);
   EXPECT_EQ(
     object_earlier_artifact.evaluations.front().method,
     "map_based, object prioritized, object earlier");
   EXPECT_DOUBLE_EQ(
     object_earlier_artifact.evaluations.front().detail.first_collision_timing.pet, 0.0);
+}
+
+TEST(CollisionTimingAssessmentTest, NoRoadFollowingPrioritizesObject)
+{
+  // The object is not a pedestrian or a bicycle, and the blinker is off. Ego does not follow the
+  // road, so the object gets the priority. Ego priority has no assessment and gives no evaluation.
+  DracParams params;
+  params.pet_margin.object_earlier_judgement_bias = 0.0;
+  params.constant_curvature.enable_assessment = false;
+  params.map_based.enable_assessment = true;
+  params.map_based.ego_prioritized_object_earlier.enable_assessment = false;
+  params.map_based.object_prioritized_object_earlier.enable_assessment = true;
+
+  const auto artifact = assess_stationary_collision(
+    params, autoware_vehicle_msgs::msg::TurnIndicatorsCommand::DISABLE, false);
+
+  ASSERT_EQ(artifact.evaluations.size(), 1U);
+  EXPECT_EQ(artifact.evaluations.front().method, "map_based, object prioritized, object earlier");
+}
+
+TEST(CollisionTimingAssessmentTest, RoadFollowingIgnoresBlinker)
+{
+  // The object is not a pedestrian or a bicycle, and the blinker is on. Ego follows the road, so
+  // ego gets the priority. The ego prioritized assessment is not implemented and throws.
+  DracParams params;
+  params.pet_margin.object_earlier_judgement_bias = 0.0;
+  params.constant_curvature.enable_assessment = false;
+  params.map_based.enable_assessment = true;
+  params.map_based.ego_prioritized_object_earlier.enable_assessment = true;
+  params.map_based.object_prioritized_object_earlier.enable_assessment = true;
+
+  EXPECT_THROW(
+    assess_stationary_collision(
+      params, autoware_vehicle_msgs::msg::TurnIndicatorsCommand::ENABLE_LEFT, true),
+    std::invalid_argument);
 }
 
 TEST(CollisionTimingAssessmentTest, PrefersObjectEarlierForMultipleCollisionEvents)
