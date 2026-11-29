@@ -79,9 +79,13 @@ DepartureResult UncrossableBoundaryChecker::update_departure_status(
   const auto footprints =
     footprints::generate(aligned_traj, vehicle_info_, ego_state.pose_with_cov);
   const auto footprints_sides = footprints::get_sides_from_footprints(footprints);
+  const auto low_boundary_footprints = footprints::generate(
+    aligned_traj, vehicle_info_, ego_state.pose_with_cov, param_.low_boundary.footprint_offset);
+  const auto low_boundary_footprints_sides =
+    footprints::get_sides_from_footprints(low_boundary_footprints);
 
-  const auto evaluation_result =
-    evaluator_ptr_->evaluate(aligned_traj, footprints_sides, ego_state);
+  const auto evaluation_result = evaluator_ptr_->evaluate(
+    aligned_traj, footprints_sides, low_boundary_footprints_sides, ego_state);
 
   const auto hysteresis_result =
     update_and_judge(state, evaluation_result, param_, ego_state.current_time_s);
