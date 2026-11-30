@@ -4,6 +4,8 @@
   <arg name="input_virtual_traffic_light_topic_name" default="/awapi/tmp/virtual_traffic_light_states"/>
   <arg name="input_vector_map_topic_name" default="/map/vector_map"/>
   <arg name="input_pointcloud_map_topic_name" default="/map/pointcloud_map"/>
+  <!-- occupancy grid for behavior_velocity_planner (e.g. the intersection occlusion check); V2X-off runs use /v2x/blindspot_occupancy_grid from dynamic_blindspot_creator -->
+  <arg name="behavior_velocity_planner_input_occupancy_grid" default="/perception/occupancy_grid_map/map"/>
   <arg name="input_objects_topic_name"/>
   <arg name="input_pointcloud_topic_name"/>
   <arg name="enable_all_modules_auto_mode"/>
@@ -186,7 +188,7 @@
       <remap from="~/input/external_velocity_limit_mps" to="/planning/scenario_planning/max_velocity_default"/>
       <remap from="~/input/traffic_signals" to="$(var input_traffic_light_topic_name)"/>
       <remap from="~/input/virtual_traffic_light_states" to="$(var input_virtual_traffic_light_topic_name)"/>
-      <remap from="~/input/occupancy_grid" to="/perception/occupancy_grid_map/map"/>
+      <remap from="~/input/occupancy_grid" to="$(var behavior_velocity_planner_input_occupancy_grid)"/>
       <remap from="~/output/path" to="path"/>
       <remap from="~/output/stop_reasons" to="/planning/scenario_planning/status/stop_reasons"/>
       <remap from="~/output/infrastructure_commands" to="/planning/scenario_planning/status/infrastructure_commands"/>
