@@ -4,7 +4,9 @@ This document describes the cost functions currently implemented by
 `autoware_mppi_optimizer`. It is based on the first-order Dubins bicycle cost in
 `include/mppi/cost_functions/dubins/first_order_dubins_bicycle_cost.{cuh,cu}`, the host-side
 integration in `src/first_order_dubins/first_order_dubins_mppi_interface.cu`, and the rollout and
-weighting code supplied by `mppi_generic_vendor`.
+weighting code supplied by `mppi_generic_vendor`. Statically cross-checked on 2026-11-27 against
+universe `55e194d90e` and vendor `perf/GPU-usage-improvements` at `ffbc443`; no builds or tests
+were run for this documentation review.
 
 The package contains one concrete rollout cost class,
 `FirstOrderDubinsBicycleCost<NUM_TIMESTEPS>`. The files `moving_car_obstacles.hpp`,
@@ -35,9 +37,12 @@ Consequences:
   barriers have the activation rules described below.
 
 The reported `FirstOrderDubinsMppiCostBreakdown` is reconstructed on the CPU using the same model
-and cost equations, then divided by `H`. It describes the returned control sequence after optional
-steering filtering and velocity-profile enforcement. It therefore need not equal the GPU baseline,
-which is the minimum sampled rollout cost before those post-processing steps.
+and cost equations, then divided by `H`, when CSV logging is enabled. It describes the attempted
+control sequence after generic control postprocessing, constraint replay, and velocity-profile
+enforcement. The plugin steering EMA has been removed. This breakdown is computed before fallback
+and application selection, and does not account for engage overrides to published trajectory fields.
+It need not equal the GPU baseline, which is the minimum eligible sampled rollout cost. When
+logging is disabled, an uncomputed default breakdown is not evidence of a zero-cost trajectory.
 
 ## 2. Notation and reference data
 
@@ -58,8 +63,10 @@ The formulas below use:
 - `[z]_+ = max(0, z)`.
 
 The spatial corridor is preferred for all spatial costs. If it contains fewer than two points,
-the index-aligned 80-sample reference polyline is used instead. GPU projection is warm-started from
-the previous stage's closest segment; the first projection performs a full scan.
+the index-aligned 80-sample reference polyline is used instead. GPU projection uses prepared segment
+deltas and conservative group pruning when supported, with nearest-texture/previous-query hints.
+The first query need not scan every segment. CPU and unsupported/short-path GPU queries remain
+exhaustive; see section 14.6.
 
 ## 3. Cost summary
 
@@ -79,10 +86,12 @@ the previous stage's closest segment; the first projection performs a full scan.
 | `track_center`                     |   yes   |   yes    | `track_center_coeff`                 | footprint-center position error squared                  |
 | `corner_buffer`                    |   yes   |   yes    | `corner_buffer_coeff`                | four-corner boundary-clearance violations                |
 | `drivable_area`                    |   yes   |   yes    | `drivable_area_barrier_weight`       | footprint-to-boundary soft barrier                       |
-| `obstacle`                         |   yes   |   yes    | derived from `crash_contact_penalty` | footprint-to-OBB soft barrier                            |
+| `obstacle`                         |   yes   |   yes    | derived from `crash_contact_penalty` | obstacle plus optional vegetation barriers               |
 | `road_border`                      |   yes   |   yes    | derived from `crash_contact_penalty` | footprint-to-segment soft barrier                        |
 | `acceleration_command`             |   yes   |    no    | `accel_cmd_coeff`                    | acceleration command squared                             |
 | `steering_command`                 |   yes   |    no    | `steer_cmd_coeff`                    | steering command squared                                 |
+| `acceleration_command_rate`        |   yes   |    no    | `accel_cmd_rate_coeff`               | successive issued acceleration change / dt, squared      |
+| `steering_command_rate`            |   yes   |    no    | `steer_cmd_rate_coeff`               | successive issued steering change / dt, squared          |
 | `lateral_acceleration`             |   yes   |    no    | `lateral_acceleration_coeff`         | modeled lateral acceleration squared                     |
 | `lateral_jerk`                     |   yes   |    no    | `lateral_jerk_coeff`                 | modeled lateral jerk squared                             |
 | `longitudinal_jerk`                |   yes   |    no    | `longitudinal_jerk_coeff`            | modeled longitudinal jerk squared                        |
@@ -327,8 +336,11 @@ frame contribution; the scalar derivative of lateral acceleration alone would us
 ## 8. Kinematic-limit costs
 
 Optional intervals can be supplied for velocity, longitudinal acceleration, and longitudinal
-jerk. The live plugin obtains velocity/acceleration/jerk constraints from `VelocityLimit`; an
-optional lanelet velocity profile can add pointwise velocity bounds.
+jerk. The live plugin uses subscribed `VelocityLimit` constraints only with
+`limit_velocity_from_external=true` (shipped and generated defaults are false). Independent
+`limit_velocity_from_map` support can add pointwise velocity bounds. An active deterministic
+profile also caps output/fallback velocity and acceleration without raising slower speeds or
+relaxing stronger braking; the engage adjustment is a separate later operation.
 
 For an interval `[lower, upper]`, define:
 
@@ -358,7 +370,7 @@ prevent reverse velocity.
 
 ## 9. Environment-clearance costs
 
-All three environment terms use the generic quadratic barrier:
+The environment terms use the generic quadratic barrier:
 
 ```text
 B(d, margin, weight) = weight * [margin - d]_+^2
@@ -371,8 +383,11 @@ longitudinal box slice.
 On the GPU, road/drivable distances use a 1024 x 1024, 0.15 m 2D texture and obstacle distances use
 a 512 x 512 x H, 0.30 m 3D texture. Hardware interpolation smooths the sampled field. Samples
 outside a texture grid fall back to exact segment/OBB geometry, rather than using clamped texture
-coordinates. The CPU breakdown always uses exact geometry, so small texture-resolution differences
-between optimized GPU costs and the reconstructed breakdown are expected.
+coordinates. CPU breakdowns use analytic geometry, so texture-resolution differences are expected.
+Vegetation has a distinct CPU/GPU approximation and out-of-grid policy, described in section 9.5.
+The obstacle texture includes stationary and moving hypotheses; the 2D field contains road borders,
+drivable boundaries, and vegetation. Obstacle rollout queries select a layer center rather than
+interpolating across time.
 
 ### 9.1 Obstacle barrier
 
@@ -388,8 +403,10 @@ W_obstacle = crash_contact_penalty / max(obstacle_safe_margin, 1e-3)^2
 
 The cost begins outside the circle-based collision envelope, equals `crash_contact_penalty` when
 circle-based clearance reaches `obstacle_collision_margin`, and grows beyond that value during overlap. Static
-and time-varying obstacle trajectories both participate. The implementation stores at most 64
-obstacles.
+and time-varying obstacle trajectories both participate. The interface admits at most 64
+obstacle hypotheses, including every path tied for highest confidence per selected object. Poses
+are sampled at post-step times, with supplied path endpoints held after their duration; fallback
+predictions use constant longitudinal velocity and fixed yaw. There is no message-age compensation.
 
 The runtime parameter `dynamic_obstacle_horizon_s` limits how far into the future moving
 objects participate in obstacle costs and final OBB collision validation. Its default, `0.0`,
@@ -462,6 +479,20 @@ L_corner = corner_buffer_coeff *
 Each `d_corner` is the unsigned distance to the closest drivable-area boundary segment. The term is
 disabled when no drivable segments are present or `corner_buffer_coeff <= 0`.
 
+### 9.5 Vegetation barrier
+
+Vegetation is optional (`use_vegetation_pointcloud=false` in the shipped profile). Its contribution
+is included in the `obstacle` breakdown field, using
+`W_vegetation = crash_contact_penalty / max(vegetation_safe_margin, 1e-3)^2` and activation margin
+`vegetation_collision_margin + vegetation_safe_margin`.
+
+CPU clearance is signed point-to-ego-OBB distance. GPU soft clearance uses the four-circle
+approximation against a rasterized distance field, subtracts `2.5 × grid_resolution` conservatively,
+and returns `-1000 m` outside the grid. Thus vegetation CPU/GPU soft costs need not match exactly.
+Hard eligibility instead confirms screened contact against original points in the inflated ego
+footprint; texture/circle contact alone does not exclude a rollout. `ignore_obstacles` removes
+vegetation as well as object hypotheses. See [DistanceMapTexture.md](DistanceMapTexture.md).
+
 ## 10. Terminal composition
 
 The unscaled terminal cost is:
@@ -481,13 +512,19 @@ does not disable the independent terminal pose terms or the terminal safety barr
 
 ## 11. Hard validation is not a rollout cost
 
-After optimization and post-processing, `validateOptimizedTrajectory()` rejects the returned
-trajectory at the first state that has any of these conditions:
+After optimization and control postprocessing, `validateOptimizedTrajectory()` reports the first
+invalid reconstructed state. Conditions include:
 
 - `|e_lat| >= boundary_threshold`;
 - ego OBB (inflated by `obstacle_collision_margin`) overlaps an obstacle OBB;
 - ego OBB (inflated by `road_border_collision_margin`) intersects a road-border segment;
-- velocity is negative.
+- a vegetation point lies in the ego footprint inflated by `vegetation_collision_margin`;
+- a nonfinite state or negative velocity.
+
+With `validation_interpolation_substeps=1`, validation checks `x[1]` through `x[H]`. Values
+2–100 add geometric checks between these post-step states at matching fractional obstacle times;
+the initial ego-to-`x[1]` interval is not covered. This is sampled checking, not a continuous
+swept-volume guarantee. Engage field adjustments occur after this model-state validation.
 
 When `min_trajectory_progress_m > 0`, validation also projects the first and last optimized
 post-step states onto the lateral corridor (or reference fallback). It reports
@@ -495,16 +532,17 @@ post-step states onto the lateral corridor (or reference fallback). It reports
 disables this trajectory-level condition. Equality passes.
 
 This validation does not add `crash_contact_penalty` to rollouts. The rollout cost now sets its
-`crash_status` safety flag when it detects lateral-boundary contact, obstacle contact, or road-border
-contact. These flags exclude unsafe rollouts from weighting and supply the diagnostic
-`unsafe_rollout_fraction`; they do not themselves add another cost. `crash_contact_penalty` serves three cost-calibration roles:
+`crash_status` safety flag when it detects lateral-boundary, obstacle, road-border, or vegetation
+contact (vegetation is reported with obstacle safety). These flags exclude unsafe rollouts from
+weighting and supply the diagnostic `unsafe_rollout_fraction`; they do not themselves add another cost. `crash_contact_penalty` serves three cost-calibration roles:
 
 1. calibration target for the lateral-boundary barrier;
-2. calibration target for obstacle and road-border barriers;
+2. calibration target for obstacle, road-border, and vegetation barriers;
 3. numerical cap for the combined kinematic-limit cost at one running stage.
 
 There is no hard drivable-area polygon validation. The runtime `skip_if_invalid` option determines
-whether a failed optimized output is rejected.
+whether a validation-failing optimized output is rejected. A cycle with no eligible rollouts
+always rejects, regardless of that flag. Returning the upstream input does not certify its safety.
 
 ## 12. Cost normalization and MPPI weights
 
@@ -597,22 +635,24 @@ There are three parameter representations:
 They are not identical, so a value should always be interpreted with its source. With the current
 shipped `config/mppi_optimizer.param.yaml`, the main cost settings are:
 
-| Family                       | Current shipped settings                                                               |
-| ---------------------------- | -------------------------------------------------------------------------------------- |
-| Weighting                    | `lambda=0.1`, bounds `[0.01, 1.0]`, target ESS ratio `0.2`, robust percentile `0.95`   |
-| Index tracking               | `track_coeff=0`, `heading_coeff=0`, `track_terminal_scale=1`                           |
-| Independent terminal         | `terminal_error_coeff=2500`, `terminal_heading_coeff=2000`                             |
-| Spatial tracking             | `lateral_distance_coeff=200`, `lateral_yaw_error_coeff=50`                             |
-| Spatial progress             | `remaining_distance_coeff=0.02`, `path_overshoot_coeff=50`                             |
-| Spatial velocity             | `spatial_overspeed_coeff=50`                                                           |
-| Alternate footprint tracking | `track_center_coeff=0`, `corner_buffer_coeff=200`, corner margin `0.3 m`               |
-| Command                      | `accel_cmd_coeff=0.5`, `steer_cmd_coeff=20`                                            |
-| Comfort                      | lateral acceleration `10`, lateral jerk `1`, longitudinal jerk `2`, steering rate `20` |
-| Kinematic interval           | effective `overlimit_coeff=10000`                                                      |
-| Lateral barrier              | threshold `1.2 m`, soft margin `0.5 m`, target penalty `50000`                         |
-| Obstacle barrier             | collision margin `0.2 m`, safe margin `0.5 m`, target penalty `50000`                  |
-| Road-border barrier          | collision margin `0.2 m`, safe margin `0.5 m`, target penalty `50000`                  |
-| Drivable-area barrier        | safe margin `0`, weight `0` (disabled)                                                 |
+| Family                       | Current shipped settings                                                                                                |
+| ---------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
+| Weighting                    | `lambda=0.01`, bounds `[0.00001, 10]`, target ESS ratio `0.03`, adaptation gain `1`, percentile `0.95`, iterations `10` |
+| Index tracking               | `track_coeff=0`, `heading_coeff=0`, `track_terminal_scale=1`                                                            |
+| Independent terminal         | `terminal_error_coeff=2500`, `terminal_heading_coeff=2000`                                                              |
+| Spatial tracking             | `lateral_distance_coeff=200`, `lateral_yaw_error_coeff=0`, `preferred_lane_center_coeff=0`                              |
+| Spatial progress             | `remaining_distance_coeff=0.02`, `path_overshoot_coeff=50`                                                              |
+| Spatial velocity             | `spatial_overspeed_coeff=5000`                                                                                          |
+| Alternate footprint tracking | `track_center_coeff=0`, `corner_buffer_coeff=0`, corner margin `0.3 m`                                                  |
+| Command                      | acceleration `1`, steering `1`; acceleration/steering command-rate coefficients `0`                                     |
+| Initial steering transient   | `initial_steer_rate_coeff=800000`, horizon-compensated one-shot cost                                                    |
+| Comfort                      | lateral acceleration `1000`, lateral jerk `1000`, longitudinal jerk `2000`, steering rate `10000`                       |
+| Kinematic interval           | `overlimit_coeff=10000`; external limits opt-in                                                                         |
+| Lateral barrier              | threshold `1.2 m`, soft margin `0.7 m`, target penalty `100000`                                                         |
+| Obstacle barrier             | collision margin `0.2 m`, safe margin `0.3 m`, target penalty `100000`                                                  |
+| Road-border barrier          | collision margin `0.2 m`, safe margin `0.3 m`, target penalty `100000`                                                  |
+| Vegetation barrier           | disabled; collision margin `0.2 m`, safe margin `0.3 m`, target penalty `100000`                                        |
+| Drivable-area barrier        | safe margin `0`, weight `0`; `ignore_drivable_area=true`                                                                |
 
 The active cost mix is therefore primarily terminal pose, spatial corridor/progress/overspeed,
 command effort, comfort, kinematic limits when supplied, and obstacle/road/lateral barriers.
@@ -633,24 +673,23 @@ should become a true signed distance or an explicit polygon/occupancy check.
 The earlier command/post-step-state proxy has been replaced by physical transition outputs, as
 described in section 7.2. Both host and device cost paths consume the same rates, including jerk-limit
 evaluation. `test_costs.cu` covers lag, delays, saturation, and the inertial lateral-jerk convention.
-The focused queued-command regression and extended GPU replay additionally check that command
-changes do not trigger physical jerk-limit costs before the delay expires. These latest test changes
-are pending execution.
+The queued-command regression and extended GPU replay check that command changes do not trigger
+physical jerk-limit costs before the delay expires. These are descriptions of coverage in source;
+this review did not execute them. Historical user-run results and current validation limits are
+recorded in the [GPU review](GPU_PERFORMANCE_REVIEW.md#current-implementation-status).
 
-### 14.3 `overlimit_coeff` is not connected to the generated plugin parameters
+### 14.3 `overlimit_coeff` is connected to plugin parameters
 
-`overlimit_coeff` exists in `FirstOrderDubinsMppiCostParams`, the direct ROS helper, offline tools,
-and the shipped config. It is absent from `trajectory_mppi_optimizer_parameters.yaml` and is not
-copied in `TrajectoryMppiOptimizer::make_cost_params()`. The live trajectory-processor plugin thus
-uses the C++ struct default (`10000`) rather than a generated parameter value. The shipped value
-happens to match that default, masking the issue.
+The previous missing-wiring finding is resolved in source. The generated parameter schema declares
+`overlimit_coeff`, and `TrajectoryMppiOptimizer::make_cost_params()` copies it into the cost
+parameters. The shipped value is `10000`; it is not merely an accidentally matching C++ fallback.
 
-### 14.4 Several cost components are omitted from live diagnostics
+### 14.4 Live diagnostics include lateral and kinematic components
 
-`FirstOrderDubinsMppiCostBreakdown::componentTotal()` includes `lateral_boundary` and all three
-kinematic overlimit components, but `publish_cost_diagnostics()` does not publish those four keys.
-The Python visualizer expects `state/lateral_boundary` and `kinematic/*_overlimit`, so these terms
-can be active and included in totals while appearing absent from the live stacked breakdown.
+`publish_cost_diagnostics()` publishes `state/lateral_boundary` and all three
+`kinematic/*_overlimit` components, as well as command-rate terms. The previous missing-key finding
+is obsolete. Reconstruction remains conditional on CSV logging, so default fields when logging
+is off must not be interpreted as measured component costs.
 
 ### 14.5 `crash_contact_penalty` is named and documented like a direct hard-crash cost
 
@@ -661,15 +700,18 @@ Renaming the parameter or clarifying its generated description would reduce tuni
 
 ### 14.6 Spatial projection uses the globally closest finite segment
 
-Host and GPU projection now examine every segment. Texture seeds and previous-query hints affect
-evaluation order only; equal computed distances select the lowest segment index. The selected
-segment drives lateral distance, yaw, progress, reference velocity and terminal path costs. Signed
-lateral offset and endpoint-extension behavior are unchanged. This objective can switch branches
-at crossings; it does not impose continuity of route progress.
+Host projection uses prepared deltas and examines every segment. Device projection can exclude
+groups of eight using conservative, outward-rounded bounds and directed-rounding lower distances.
+Only a strictly greater lower bound permits pruning; equal computed distances select the lowest
+segment index. The globally selected segment drives lateral distance, yaw, progress, reference
+velocity, and terminal path costs. This objective can switch branches at crossings; it does not
+impose continuity of route progress.
 
-This resolves the local-search discrepancy in K7 in source, with validation pending. Query work is
-O(n), up to 255 corridor segments. Measure the existing performance cases and the new 256-point
-hairpin case before adding acceleration; see [K7_VALIDATION.md](K7_VALIDATION.md).
+The device falls back to exhaustive search when pruning is disabled, math flags are unsupported,
+bounds/query coordinates are invalid, or there are at most eight segments. Texture and prior-query
+hints help find a candidate but do not independently establish coverage. Prepared deltas, grouped
+pruning, and their historical validation/timing evidence are documented in
+[GPU_PERFORMANCE_REVIEW.md](GPU_PERFORMANCE_REVIEW.md#current-implementation-status).
 
 ### 14.7 Reference velocity is assumed finite
 
@@ -678,12 +720,11 @@ the `overspeed > 0` condition false and silently disables spatial overspeed at t
 Input trajectory validation should guarantee finite velocity values or sanitize this array before
 upload.
 
-### 14.8 Raw-cost variance telemetry counts non-finite rollouts inconsistently
+### 14.8 Raw-cost moments use the finite rollout count
 
-The fused CUDA statistics kernel excludes non-finite raw costs from its moment sums, but the host
-divides those sums by the total rollout count rather than the finite rollout count. This does not
-change the rollout weights or any cost term, but it biases free-energy variance telemetry whenever
-some rollouts are non-finite.
+The selected vendor controller divides raw-cost moment sums by `max(1, finite_count)`. The previous
+claim that it divides by the total rollout count is obsolete. Raw finite-cost telemetry and the
+eligible-only weighting population remain distinct; unsafe but finite costs can enter raw moments.
 
 ### 14.9 The distance-map viewer is not a direct cost visualization
 
@@ -708,5 +749,6 @@ activate.
 - Obstacle and road safe margins similarly alter both activation range and derived weight.
 - Setting `drivable_area_barrier_weight` to zero disables only the drivable boundary field. The
   lateral, obstacle, and road barriers remain calibrated from `crash_contact_penalty`.
-- A post-filtered or velocity-profile-overwritten output should be assessed with `output_total_cost`;
+- A postprocessed or velocity-profile-capped attempted output can be assessed with `output_total_cost`
+  when reconstruction is enabled;
   the sampled `baseline_cost` describes a different sequence and is not expected to match exactly.

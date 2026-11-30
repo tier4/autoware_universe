@@ -5,6 +5,13 @@ ROS graph, simulator, rosbag, map server, or display. It uses the real optimizer
 requires its normal runtime libraries and a compatible CUDA GPU. It does not provide a CPU MPPI
 backend or measure plugin activation, route queries, publication, or whole-system scheduling.
 
+Review basis: universe `55e194d90e` and vendor `perf/GPU-usage-improvements` at `ffbc443`.
+This package requires that vendor's recorder/NVTX and cooperative-store APIs even with benchmarks
+disabled; vendor `main` at `32aaff5` is insufficient. The historical results linked below predate
+the latest constraint barrier, partial-block handling, and yaw comparison. Those changes still need
+user-run validation and fresh measurements. No commands in this guide were executed for the
+2026-11-27 documentation review.
+
 ## Explicit build and execution
 
 `MPPI_BUILD_PERFORMANCE_BENCHMARKS` defaults to `OFF`. Even with the option enabled, the executable
@@ -652,6 +659,8 @@ bitwise equality of every complete output trajectory.
 
 ## Scenarios and workload checks
 
+The current executable defines 16 scenarios (the earliest measured matrix had 13).
+
 | Scenario                                                             | Workload                                                                                     |
 | -------------------------------------------------------------------- | -------------------------------------------------------------------------------------------- |
 | `FreeSpaceCached`                                                    | Straight reference, no obstacles or borders                                                  |
@@ -713,7 +722,7 @@ after the benchmark's final completion wait. Errors, incomplete events, and reco
 instead of silently returning zero. An inactive recorder performs no clock reads or CUDA event work.
 
 Named ranges cover reference preparation, scene staging/upload, static/obstacle/nearest/centerline
-map generation, sampling, rollout, weighting, reduction, final transfers and waits, host state replay,
+map generation, exact obstacle-axis preparation, projection-bound preparation, sampling, rollout, weighting, reduction, final transfers and waits, host state replay,
 validation, and debug/result preparation. `host_ms` is inclusive wall duration, not active CPU time.
 `gpu_ms` is elapsed stream time and can contain scheduling/launch gaps. Host-only ranges have
 `gpu_ms: null`. Nested ranges are not additive, and these ranges do not account for every operation.

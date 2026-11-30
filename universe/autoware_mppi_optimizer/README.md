@@ -22,6 +22,11 @@ autoware_mppi_optimizer/
 - CUDA Toolkit (curand, cufft)
 - Eigen3
 
+The source reviewed at universe `55e194d90e` requires MPPI-Generic performance-recorder,
+stream-aware NVTX, and cooperative output-store APIs, available in vendor
+`perf/GPU-usage-improvements` at `ffbc443`. Vendor `main` at `32aaff5` does not supply these APIs;
+disabling standalone benchmarks does not remove this library dependency.
+
 TensorRT is not required by this package. CUDA remains required for the optimizer library, plugin, and CUDA-linked tests.
 
 ## Trajectory modifier plugin
@@ -32,11 +37,13 @@ Only candidate index zero is processed; secondary candidates return before param
 
 The plugin requires odometry, tracked objects, route, and raw lanelet map data from the modifier. Acceleration, steering, and supplied predicted objects are used when available. Disabled, shadow-mode, conditional-gate skip, and error cycles preserve the upstream candidate. A rejected result preserves input geometry and may apply its deterministic velocity-limit fallback. A reference-length skip can still apply the existing short-reference steering hold.
 
-Road borders are filtered by elevation before they enter MPPI or its input collision trigger. For each border segment, the closest trajectory point in XY supplies a local height reference; a border whose interpolated height differs by more than `road_border_max_height_difference_m` is excluded. The parameter defaults to 2.5 m and can be changed at runtime. This keeps bridge and underpass borders from acting as obstacles on another level.
+Road borders are filtered by elevation before they enter MPPI or its input collision trigger. For each border segment, the closest trajectory point in XY supplies a local height reference; a border whose interpolated height differs by more than `road_border_max_height_difference_m` is excluded. The parameter defaults to 2.5 m and can be changed at runtime. This filters borders on other levels when finite height data are available. Nonfinite border endpoint heights are retained conservatively; if no trajectory point has a finite height, the query falls back to 2D selection.
 
 Plugin parameters are below `mppi_optimizer`. The `enabled` and `shadow_mode` parameters control result application. Debug topics are below `~/debug/mppi` in the trajectory modifier node. The transient-local `enabled` debug topic is true only for a cycle where an optimized MPPI trajectory replaced the primary candidate; it is false when MPPI is disabled, skipped, rejected, or running in shadow mode.
 
 `limit_velocity_from_external` defaults to `false`. Set it to `true` to apply the latest subscribed `~/input/external_velocity_limit_mps` to MPPI. `limit_velocity_from_map` remains independent; map limits can still apply when external limits are disabled. Changes to either parameter take effect on the next primary-candidate processing cycle.
+
+An active deterministic velocity profile only lowers velocity/acceleration fields in the preserved suffix and fallback; it does not raise slower input speeds or relax stronger braking. Nominal and optimized acceleration commands are lowered only when the profile demands it, before dynamics constraints. The engage adjustment described below is a separate, later operation.
 
 `output_acceleration_state` and `output_steering_state` independently select the predicted physical actuator states for optimized trajectory points. Each defaults to `false`, which keeps the existing acceleration and steering command output. MPPI has no velocity command: optimized points use predicted velocity, except where the existing engage adjustment applies. The engage adjustment applies in both acceleration output modes: it can overwrite early published velocity and acceleration with fixed 0.25 values, subject to the first point's effective velocity limit. It runs after model-state validation; consistency with every point's limit and the validated state remains an unresolved design decision. Selecting the steering state keeps the predicted tire angle during a short-reference steering command hold.
 
@@ -44,7 +51,7 @@ The selections apply to the optimized prefix only, up to 80 points. Remaining po
 
 ### Conditional optimization
 
-Set `optimize_only_on_input_collision: true` to run MPPI only when an enabled input collision condition is met. `trigger_on_road_border_collision` and `trigger_on_static_object_collision` are independent; either match starts optimization. Both triggers default to true, while conditional mode defaults to false to retain the existing behavior. When neither enabled condition matches, the plugin leaves all input points unchanged, including their velocity and steering fields, and publishes a skip diagnostic. With both triggers disabled, every cycle passes through unchanged.
+Set `optimize_only_on_input_collision: true` to run MPPI only when an enabled input collision condition is met. `trigger_on_road_border_collision` and `trigger_on_static_object_collision` are independent; either match starts optimization. Both triggers default to true, while conditional mode defaults to false to retain the existing behavior. For an eligible reference, when neither enabled condition matches and no activation hold applies, the plugin leaves all input points unchanged, including their velocity and steering fields, and publishes a skip diagnostic. With both triggers disabled, every cycle passes through unchanged.
 
 When the conditional gate changes from inactive to active, the plugin logs an `RCLCPP_WARN` naming each detected cause: road border, stationary avoidance target, or vegetation. A matching warning reports when it deactivates and why, such as a cleared collision and expired hold, an ineligible reference, or an unavailable input. Each transition is logged once; an activation hold does not repeat the activation warning after the collision clears.
 
@@ -56,7 +63,7 @@ Set `use_vegetation_pointcloud: true` to include points with `class_id == VEGETA
 
 `min_input_collision_activation_duration_s` keeps the conditional gate open for at least that many seconds after the last matching collision check. Every matching cycle refreshes the hold. The default `0.0` disables the hold. The timer uses the node's ROS clock, so paused simulation time pauses the hold; a backward clock jump clears it. Disabling MPPI, missing required inputs, short trajectories, parameter updates, route or map changes, and processing errors also clear it. The hold requests an MPPI optimization, but output validation can still reject the result. The diagnostic `input_collision/activation_source` reports `condition`, `hold`, or `none`; `~/debug/mppi/enabled` continues to report whether an optimized output was applied.
 
-The check covers the first 80 input points, which are the points MPPI can replace. It samples between points and uses the same inflated vehicle footprint, object boxes, vegetation points, and road-border segment intersection routines as MPPI's output validation. The static-object condition uses the stationary avoidance targets selected by `autoware_avoidance_target_detector` and, when enabled, nearby vegetation points; it does not include moving vehicles or stationary objects filtered out by that selector. A matched trigger or activation hold does not override `min_optimization_length` or the two-point minimum. Set `min_optimization_length: 0.0` to disable the length check; a reference with no planar extent still cannot be optimized. A reference that fails these prerequisites clears the activation hold. A trigger cannot be enabled alongside its corresponding `ignore_obstacles` or `ignore_road_borders` option.
+The check covers the first 80 input points, which are the points MPPI can replace. It samples between points and uses the same inflated vehicle footprint, object boxes, vegetation points, and road-border segment intersection routines as MPPI's output validation. The static-object condition uses the stationary avoidance targets selected by `autoware_avoidance_target_detector` and, when enabled, nearby vegetation points; it does not include moving vehicles or stationary objects filtered out by that selector. A matched trigger or activation hold does not override `min_optimization_length` or the two-point minimum. Set `min_optimization_length: 0.0` to disable the length check; a reference with no planar extent still cannot be optimized. A reference that fails these prerequisites clears the activation hold. When the conditional collision check runs, a trigger enabled alongside its corresponding `ignore_obstacles` or `ignore_road_borders` option raises a configuration error. This check does not prohibit ignore flags in unconditional mode.
 
 ### Object prediction
 
@@ -89,7 +96,9 @@ A weighted control sequence can be invalid even when contributing rollouts are v
 ## Live distance-texture visualization
 
 Set `enable_distance_map_texture_debug: true` under `mppi_optimizer` to open the CUDA-OpenGL
-distance-map viewer. It displays road-border, drivable-boundary, and dynamic-obstacle ESDF panels.
+distance-map viewer. It displays road-border, drivable-boundary, and obstacle distance-field panels.
+The obstacle panel includes stationary and moving hypotheses; the boundary fields are unsigned
+segment distances, not polygon containment fields.
 Drag the slider below the obstacle panel, or use the arrow/Home/End keys, to select its horizon
 timestep. Red is at or inside the boundary, green is at or beyond the configured safe margin, and
 gray means that texture channel is not valid yet. The viewer requires a graphical display; it is
@@ -106,7 +115,10 @@ mppi_optimizer:
   debug_trajectory_log_directory: ""
 ```
 
-Each cycle writes:
+The shipped YAML already enables CSV logging; generated-parameter and direct-interface defaults
+are false. Logging adds CPU cost reconstruction and synchronous file I/O. Only optimizer calls that
+reach the logging path produce frame files; early skips/errors do not. Parameter files are written
+with logger initialization, not once per frame. A logging session contains:
 
 ```text
 <debug_trajectory_log_directory>/
@@ -125,6 +137,9 @@ Each cycle writes:
   000000_rollout_diagnostics.csv
   ...
 ```
+
+Logging occurs before fallback and plugin application selection. The optimized/applied files
+describe the attempted result and control sequence, not confirmation of publication or execution.
 
 `*_ego.csv` stores the odometry / accel / steer initial condition used online.
 Offline retune loads ego, cost/vehicle/runtime parameters, nominal controls, tracked objects, road/drivable geometry, preferred centerline, limits, and control/delay history where recorded. Additional per-frame CSV files carry this context. Supplied predicted-path hypotheses and vegetation are not serialized/replayed by this workflow, so a no-op retune is not guaranteed to reproduce the online scene. Rollout diagnostics include decoded collision reason, time, geometry index, and object UUID when available. The separate cost-test report parser now accepts encoded safety-status integers as well as legacy boolean values.

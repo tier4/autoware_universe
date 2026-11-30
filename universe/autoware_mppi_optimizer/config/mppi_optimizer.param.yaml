@@ -67,7 +67,8 @@
       # Independent command-change regularization for t >= 1; not physical jerk.
       accel_cmd_rate_coeff: 0.0
       steer_cmd_rate_coeff: 0.0
-      initial_steer_rate_coeff: 800000.0 # only applied in 1st step but still divided by horizon (80 steps)
+      # Applied only at the first step; an internal horizon factor cancels the rollout average.
+      initial_steer_rate_coeff: 800000.0
       # Shared deadband-quadratic cost for optional VelocityLimit bounds.
       overlimit_coeff: 10000.0
       # MPPI control-sample noise std-devs around the nominal (u_nom).
@@ -91,8 +92,8 @@
       vegetation_min_height_m: 0.2
       vegetation_height_buffer_m: 0.2
       road_border_safe_margin: 0.3
-      # Hard output validation remains the final collision gate. A 50k soft target strongly
-      # separates unsafe rollouts without compressing all normal costs against a 100k outlier.
+      # Soft barrier calibration target and per-stage kinematic-cost cap.
+      # Hard rollout eligibility and final output validation are independent of soft costs.
       crash_contact_penalty: 100000.0
 
       # Cold-start curvature uses a local quadratic fit and advances by predicted distance.
