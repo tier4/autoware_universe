@@ -1414,6 +1414,9 @@ The following parameters are configurable in `lane_change.param.yaml`.
 | `cancel.overhang_tolerance`            | [m]     | double  | Lane change cancel is prohibited if the vehicle head exceeds the lane boundary more than this tolerance distance | 0.0           |
 | `cancel.unsafe_hysteresis_threshold`   | [-]     | int     | threshold that helps prevent frequent switching between safe and unsafe decisions                                | 10            |
 | `cancel.deceleration_sampling_num`     | [-]     | int     | Number of deceleration patterns to check safety to cancel lane change                                            | 5             |
+| `cancel.stop_on_unsafe_rear_object.enable` | [-] | boolean | Stop on the lane change path when a moving rear object makes it unsafe and it can be neither cancelled nor aborted, even if ego can no longer stop within the current lanes | false |
+| `cancel.stop_on_unsafe_rear_object.deceleration` | [m/s^2] | double | Deceleration used to place that stop point. The point is fixed when the stop starts and kept until the lane change is safe again | -2.5 |
+| `cancel.stop_on_unsafe_rear_object.max_overhang` | [m] | double | The stop only starts while ego's footprint extends at most this far outside its current lanes, i.e. before ego has entered the target lane (0.0: fully inside) | 0.0 |
 
 ### Debug
 

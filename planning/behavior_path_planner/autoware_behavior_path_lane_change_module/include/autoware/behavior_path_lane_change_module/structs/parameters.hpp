@@ -84,6 +84,16 @@ struct CancelParameters
   int th_unsafe_hysteresis{2};
 
   int deceleration_sampling_num{5};
+
+  // If true, stop on the approved path when a moving rear object makes the lane change unsafe and
+  // it can be neither cancelled nor aborted, even if ego can't stop within the current lanes.
+  bool stop_on_unsafe_rear_object{false};
+  // Deceleration used to place that stop point [m/s2] (negative).
+  double stop_on_unsafe_rear_object_deceleration{-2.5};
+  // The stop only starts while ego's footprint extends at most this far outside the current lanes
+  // [m], i.e. before ego has entered the target lane. A stop that has started is kept until the
+  // lane change is safe again.
+  double stop_on_unsafe_rear_object_max_overhang{0.0};
 };
 
 struct CollisionCheckParameters

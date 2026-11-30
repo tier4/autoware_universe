@@ -252,6 +252,12 @@ LCParamPtr LaneChangeModuleManager::set_params(rclcpp::Node * node, const std::s
     get_or_declare_parameter<int>(*node, parameter("cancel.unsafe_hysteresis_threshold"));
   p.cancel.deceleration_sampling_num =
     get_or_declare_parameter<int>(*node, parameter("cancel.deceleration_sampling_num"));
+  p.cancel.stop_on_unsafe_rear_object = get_or_declare_parameter<bool>(
+    *node, parameter("cancel.stop_on_unsafe_rear_object.enable"));
+  p.cancel.stop_on_unsafe_rear_object_deceleration = get_or_declare_parameter<double>(
+    *node, parameter("cancel.stop_on_unsafe_rear_object.deceleration"));
+  p.cancel.stop_on_unsafe_rear_object_max_overhang = get_or_declare_parameter<double>(
+    *node, parameter("cancel.stop_on_unsafe_rear_object.max_overhang"));
 
   // finish judge parameters
   p.lane_change_finish_judge_buffer =
@@ -601,6 +607,14 @@ void LaneChangeModuleManager::updateModuleParams(const std::vector<rclcpp::Param
     update_param<double>(parameters, ns + "overhang_tolerance", p->cancel.overhang_tolerance);
     update_param<int>(
       parameters, ns + "unsafe_hysteresis_threshold", p->cancel.th_unsafe_hysteresis);
+    update_param<bool>(
+      parameters, ns + "stop_on_unsafe_rear_object.enable", p->cancel.stop_on_unsafe_rear_object);
+    update_param<double>(
+      parameters, ns + "stop_on_unsafe_rear_object.deceleration",
+      p->cancel.stop_on_unsafe_rear_object_deceleration);
+    update_param<double>(
+      parameters, ns + "stop_on_unsafe_rear_object.max_overhang",
+      p->cancel.stop_on_unsafe_rear_object_max_overhang);
   }
 
   {

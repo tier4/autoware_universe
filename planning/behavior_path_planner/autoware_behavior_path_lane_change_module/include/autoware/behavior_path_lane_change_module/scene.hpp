@@ -18,6 +18,7 @@
 #include "autoware/behavior_path_lane_change_module/structs/data.hpp"
 
 #include <memory>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -182,6 +183,16 @@ protected:
 
   void set_stop_pose(
     const double arc_length_to_stop_pose, PathWithLaneId & path, const std::string & reason = "");
+
+  void set_stop_pose_for_rear_object(PathWithLaneId & path);
+
+  // Largest distance of an ego footprint corner outside the current lanes polygon [m] (0 when ego
+  // is fully inside its current lanes).
+  double calc_ego_overhang_from_current_lanes() const;
+
+  // Stop pose kept while the lane change stays in the Stop state for an incoming rear object, so
+  // the stop point does not move forward as ego slows down.
+  std::optional<geometry_msgs::msg::Pose> rear_object_stop_pose_;
 
   void updateStopTime();
 

@@ -469,7 +469,13 @@ BehaviorModuleOutput NormalLaneChange::generateOutput()
     }
     output.reference_path = getReferencePath();
 
-    if (isStopState()) {
+    if (!isStopState()) {
+      rear_object_stop_pose_.reset();
+    }
+
+    if (isStopState() && lane_change_parameters_->cancel.stop_on_unsafe_rear_object) {
+      set_stop_pose_for_rear_object(output.path);
+    } else if (isStopState()) {
       const auto current_velocity = getEgoVelocity();
       const auto current_dist = calcSignedArcLength(
         output.path.points, output.path.points.front().point.pose.position, getEgoPosition());
@@ -715,6 +721,7 @@ void NormalLaneChange::resetParameters()
   abort_path_ = nullptr;
   status_ = LaneChangeStatus();
   unsafe_hysteresis_count_ = 0;
+  rear_object_stop_pose_.reset();
   lane_change_debug_.reset();
   set_signal_activation_time(true);
 
@@ -1594,6 +1601,28 @@ bool NormalLaneChange::isValidPath(const PathWithLaneId & path) const
 bool NormalLaneChange::isRequiredStop(const bool is_trailing_object)
 {
   autoware_utils::ScopedTimeTrack st(__func__, *time_keeper_);
+  const auto & cancel_param = lane_change_parameters_->cancel;
+  if (cancel_param.stop_on_unsafe_rear_object) {
+    // Stop even if ego can't stop within the current lanes any more (e.g. the rear object was
+    // hidden until the lane change had started), but only start the stop before ego has entered
+    // the target lane. Once started, keep it until the lane change is safe again.
+    if (!is_trailing_object) {
+      return false;
+    }
+    if (rear_object_stop_pose_) {
+      return true;
+    }
+    const auto overhang = calc_ego_overhang_from_current_lanes();
+    if (overhang > cancel_param.stop_on_unsafe_rear_object_max_overhang) {
+      RCLCPP_WARN_THROTTLE(
+        logger_, clock_, 1000,
+        "Lane change is unsafe due to an incoming rear object, but ego is already %.2f m into the "
+        "target lane (max_overhang %.2f m). Not stopping.",
+        overhang, cancel_param.stop_on_unsafe_rear_object_max_overhang);
+      return false;
+    }
+    return true;
+  }
   return common_data_ptr_->transient_data.is_ego_near_current_terminal_start &&
          isAbleToStopSafely() && is_trailing_object;
 }
@@ -1980,6 +2009,53 @@ void NormalLaneChange::set_stop_pose(
 {
   const auto stop_point = utils::insertStopPoint(arc_length_to_stop_pose, path);
   lane_change_stop_pose_ = PoseWithDetailOpt(PoseWithDetail(stop_point.point.pose, reason));
+}
+
+double NormalLaneChange::calc_ego_overhang_from_current_lanes() const
+{
+  const auto & curr_lanes_poly = common_data_ptr_->lanes_polygon_ptr->current;
+  if (curr_lanes_poly.empty()) {
+    return 0.0;
+  }
+  double max_dist = 0.0;
+  for (const auto & p : common_data_ptr_->transient_data.current_footprint.outer()) {
+    max_dist = std::max(max_dist, boost::geometry::distance(p, curr_lanes_poly));
+  }
+  return max_dist;
+}
+
+void NormalLaneChange::set_stop_pose_for_rear_object(PathWithLaneId & path)
+{
+  if (path.points.empty()) {
+    return;
+  }
+
+  const auto & path_front = path.points.front().point.pose.position;
+  const auto dist_to_ego = calcSignedArcLength(path.points, path_front, getEgoPosition());
+
+  if (!rear_object_stop_pose_) {
+    // Fix the stop point once, from the current velocity, so that it stays where it was placed.
+    const auto decel = std::max(
+      std::abs(lane_change_parameters_->cancel.stop_on_unsafe_rear_object_deceleration), 0.1);
+    const auto current_velocity = std::max(getEgoVelocity(), 0.0);
+    const auto stop_dist = current_velocity * current_velocity / (2.0 * decel);
+    const auto stop_pose_opt =
+      motion_utils::calcLongitudinalOffsetPose(path.points, path_front, dist_to_ego + stop_dist);
+    if (!stop_pose_opt) {
+      return;
+    }
+    rear_object_stop_pose_ = *stop_pose_opt;
+    RCLCPP_WARN(
+      logger_,
+      "Lane change is unsafe due to an incoming rear object and can't be cancelled or aborted. "
+      "Stopping %.2f m ahead (v = %.2f m/s, decel = %.2f m/s2, overhang into target lane %.2f m).",
+      stop_dist, current_velocity, decel, calc_ego_overhang_from_current_lanes());
+  }
+
+  // Never put the stop point behind ego (it can be passed while ego is still braking).
+  const auto dist_to_stop = std::max(
+    calcSignedArcLength(path.points, path_front, rear_object_stop_pose_->position), dist_to_ego);
+  set_stop_pose(dist_to_stop, path, "incoming rear object");
 }
 
 void NormalLaneChange::updateStopTime()

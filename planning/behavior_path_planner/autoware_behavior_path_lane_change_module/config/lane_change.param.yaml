@@ -150,6 +150,10 @@
         overhang_tolerance: 0.0             # [m]
         unsafe_hysteresis_threshold: 5     # [/]
         deceleration_sampling_num: 5 # [/]
+        stop_on_unsafe_rear_object:         # stop on the lane change path when a moving rear object makes it unsafe and it can't be cancelled or aborted
+          enable: false
+          deceleration: -2.5                # [m/s2] used to place the stop point
+          max_overhang: 0.0                 # [m] only start the stop while ego's footprint is at most this far outside its current lanes (0.0: before entering the target lane)
 
       # L2 overwrite unsafe options
       l2_overwrite:
