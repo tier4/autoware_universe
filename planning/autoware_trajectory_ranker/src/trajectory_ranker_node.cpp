@@ -161,6 +161,7 @@ ScoredCandidateTrajectories::ConstSharedPtr TrajectoryRanker::score(
                              .generator_id(result->uuid())
                              .points(*result->original())
                              .turn_indicators_command(result->turn_indicators_command());
+
     const auto scored_trajectory =
       autoware_internal_planning_msgs::build<
         autoware_internal_planning_msgs::msg::ScoredCandidateTrajectory>()
