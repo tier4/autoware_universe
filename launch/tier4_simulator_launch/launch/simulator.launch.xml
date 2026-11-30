@@ -48,6 +48,8 @@
   <arg name="use_perception_analytics_publisher" default="true" description="use perception analytics publisher"/>
 
   <arg name="use_v2x_tracking_fusion" default="false" description="if true, v2x objects are merged in tracking module. Otherwise, v2x objects are merged in detection module."/>
+  <arg name="use_v2x_blindspot_creator" default="false" description="remove ego-sensed objects hidden behind an occluder before the v2x tracker merger"/>
+  <arg name="v2x_blindspot_creator_param_path" default="" description="param file for dynamic_blindspot_creator; empty uses the package's UC5 file"/>
   <arg name="v2x_location" default="komatsu" description="location for v2x"/>
   <arg name="launch_v2i_collective_perception" default="false" description="launch V2I collective perception"/>
   <arg name="launch_v2i_traffic_signal" default="false" description="launch V2I traffic signal"/>
@@ -117,6 +119,10 @@
           <let name="multi_object_tracker/output/objects" value="objects" unless="$(var use_v2x_tracking_fusion)"/>
           <let name="multi_object_tracker/output/objects" value="camera_lidar_objects" if="$(var use_v2x_tracking_fusion)"/>
 
+          <!-- Optional blind spot filter on the ego-sensed objects, inserted before the v2x tracker merger -->
+          <let name="v2x_tracker_merger/input/main_objects" value="$(var multi_object_tracker/output/objects)"/>
+          <let name="v2x_tracker_merger/input/main_objects" value="ego_objects_blindspot_filtered" if="$(var use_v2x_blindspot_creator)"/>
+
           <include file="$(find-pkg-share autoware_multi_object_tracker)/launch/multi_object_tracker.launch.xml">
             <arg name="input/detection01/objects" value="/perception/object_recognition/detection/objects"/>
             <arg name="input/detection01/channel" value="detected_objects"/>
@@ -127,10 +133,21 @@
           </include>
 
           <group if="$(var use_v2x_tracking_fusion)">
+            <group if="$(var use_v2x_blindspot_creator)">
+              <let name="v2x_blindspot_creator_param_path" value="$(find-pkg-share dynamic_blindspot_creator)/config/dynamic_blindspot_creator_uc5.param.yaml" if="$(eval '&quot;$(var v2x_blindspot_creator_param_path)&quot;==&quot;&quot;')"/>
+              <include file="$(find-pkg-share dynamic_blindspot_creator)/launch/dynamic_blindspot_creator.launch.xml">
+                <arg name="input/lanelet2_map" value="/map/vector_map"/>
+                <arg name="input/objects" value="/perception/object_recognition/tracking/$(var multi_object_tracker/output/objects)"/>
+                <arg name="input/odometry" value="/localization/kinematic_state"/>
+                <arg name="output/objects" value="/perception/object_recognition/tracking/ego_objects_blindspot_filtered"/>
+                <arg name="config_file" value="$(var v2x_blindspot_creator_param_path)"/>
+              </include>
+            </group>
+
             <!-- tracking object merger to merge camera lidar and radar objects -->
             <include file="$(find-pkg-share autoware_tracking_object_merger_v2x)/launch/decorative_v2x_tracker_merger.launch.xml">
               <arg name="node_name" value="decorative_v2x_tracker_merger"/>
-              <arg name="input/main_object" value="$(var multi_object_tracker/output/objects)"/>
+              <arg name="input/main_object" value="$(var v2x_tracker_merger/input/main_objects)"/>
               <arg name="input/sub_object" value="v2x/filtered_tracked_objects"/>
               <arg name="output" value="objects"/>
               <arg name="output_v2x" value="v2x_objects"/>
