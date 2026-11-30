@@ -85,6 +85,8 @@ private:
 
   void replaceShiftLine();
 
+  bool shouldKeepPrevShiftedPath(const bool is_shift_line_replaced) const;
+
   // const methods
   void publishPath(const PathWithLaneId & path) const;
 

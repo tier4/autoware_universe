@@ -266,21 +266,21 @@ void SideShiftModule::replaceShiftLine()
 BehaviorModuleOutput SideShiftModule::plan()
 {
   // Replace shift line
+  bool is_shift_line_replaced = false;
   if (
     lateral_offset_change_request_ && ((shift_status_ == SideShiftStatus::BEFORE_SHIFT) ||
                                        (shift_status_ == SideShiftStatus::AFTER_SHIFT))) {
     replaceShiftLine();
+    is_shift_line_replaced = true;
   } else if (shift_status_ != SideShiftStatus::BEFORE_SHIFT) {
     RCLCPP_DEBUG(getLogger(), "ego is shifting");
   } else {
     RCLCPP_DEBUG(getLogger(), "change is not requested");
   }
 
-  // While SHIFTING, keep the entire shifted path fixed until AFTER_SHIFT.
+  // From the shift line insertion until AFTER_SHIFT, keep the entire shifted path fixed.
   ShiftedPath shifted_path;
-  if (
-    shift_status_ == SideShiftStatus::SHIFTING && !lateral_offset_change_request_ &&
-    !prev_output_.path.points.empty()) {
+  if (shouldKeepPrevShiftedPath(is_shift_line_replaced)) {
     shifted_path = prev_output_;
   } else {
     path_shifter_.generate(&shifted_path);
@@ -330,9 +330,7 @@ CandidateOutput SideShiftModule::planCandidate() const
 BehaviorModuleOutput SideShiftModule::planWaitingApproval()
 {
   ShiftedPath shifted_path;
-  if (
-    shift_status_ == SideShiftStatus::SHIFTING && !lateral_offset_change_request_ &&
-    !prev_output_.path.points.empty()) {
+  if (shouldKeepPrevShiftedPath(false)) {
     shifted_path = prev_output_;
   } else {
     path_shifter_.generate(&shifted_path);
@@ -351,6 +349,18 @@ BehaviorModuleOutput SideShiftModule::planWaitingApproval()
   prev_output_ = shifted_path;
 
   return output;
+}
+
+bool SideShiftModule::shouldKeepPrevShiftedPath(const bool is_shift_line_replaced) const
+{
+  // Regenerating the path every cycle before AFTER_SHIFT makes the shift line start/end snap to
+  // different points of the resampled reference path, which causes the path shape to chatter.
+  // Therefore, once a shift line is inserted, reuse the previous path until AFTER_SHIFT unless a
+  // new shift is requested.
+  const bool is_before_or_shifting =
+    shift_status_ == SideShiftStatus::BEFORE_SHIFT || shift_status_ == SideShiftStatus::SHIFTING;
+  return is_before_or_shifting && !is_shift_line_replaced && !lateral_offset_change_request_ &&
+         !path_shifter_.getShiftLines().empty() && !prev_output_.path.points.empty();
 }
 
 // can be moved to utils
