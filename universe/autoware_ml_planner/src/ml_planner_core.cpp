@@ -16,9 +16,9 @@
 
 #include "autoware/ml_planner/constants.hpp"
 #include "autoware/ml_planner/dimensions.hpp"
+#include "autoware/ml_planner/inference/initial_noise.hpp"
 #include "autoware/ml_planner/inference/single_step_inference.hpp"
 #include "autoware/ml_planner/postprocessing/postprocessing_utils.hpp"
-#include "autoware/ml_planner/preprocessing/items/initial_noise.hpp"
 #include "autoware/ml_planner/utils/utils.hpp"
 
 #ifdef AUTOWARE_ML_PLANNER_USE_ONNXRUNTIME
@@ -321,21 +321,7 @@ preprocess::TensorMapResult MLPlannerCore::create_input_data(
   }
 
   // Initial Gaussian noise for the sampler embedded in the ONNX graph.
-  std::vector<size_t> sampled_shape;
-  std::transform(
-    INITIAL_NOISE_SHAPE.begin(), INITIAL_NOISE_SHAPE.end(), std::back_inserter(sampled_shape),
-    [](const int64_t dim) { return static_cast<size_t>(dim); });
-  sampled_shape.front() = static_cast<size_t>(params_.batch_size);
-  xt::xarray<float> sampled_tensor = xt::xarray<float>::from_shape(sampled_shape);
-  const size_t single_sample_size = sampled_tensor.size() / sampled_shape.front();
-  for (int64_t b = 0; b < params_.batch_size; b++) {
-    const xt::xarray<float> initial_noise =
-      preprocess::create_initial_noise(params_.noise_scale_list[b]);
-    std::copy(
-      initial_noise.begin(), initial_noise.end(),
-      sampled_tensor.begin() + static_cast<std::ptrdiff_t>(b * single_sample_size));
-  }
-  input_data_map["initial_noise"] = std::move(sampled_tensor);
+  input_data_map["initial_noise"] = create_initial_noise(params_.noise_scale_list);
 
   return input_data_map;
 }
