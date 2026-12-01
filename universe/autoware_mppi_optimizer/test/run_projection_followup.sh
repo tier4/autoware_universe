@@ -59,7 +59,7 @@ exec > >(tee "$mppi_output/run.log") 2>&1
     sha256sum "$mppi_binary"
     # Checkout state supplements the configure-time revisions in benchmark JSON;
     # it does not establish which shared libraries were compiled from this state.
-    for mppi_repo in src/autoware/universe src/vendor/mppi_generic_vendor; do
+    for mppi_repo in src/autoware/planning src/vendor/mppi_generic_vendor; do
         printf '\n%s\n' "$mppi_repo"
         git -C "$mppi_repo" rev-parse HEAD
         git -C "$mppi_repo" status --short

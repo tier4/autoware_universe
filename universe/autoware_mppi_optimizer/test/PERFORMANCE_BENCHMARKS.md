@@ -208,7 +208,7 @@ in zsh:
 
 ```bash
 source install/setup.zsh
-mppi_followup=src/autoware/universe/planning/autoware_mppi_optimizer/test/run_projection_followup.sh
+mppi_followup=src/autoware/planning/universe/autoware_mppi_optimizer/test/run_projection_followup.sh
 export MPPI_BENCHMARK_ENVIRONMENT='idle GPU; normal power mode; clocks not locked'
 
 bash "$mppi_followup" repeat
@@ -285,7 +285,7 @@ preceding dynamics kernel:
 
 ```bash
 source install/setup.zsh
-mppi_followup=src/autoware/universe/planning/autoware_mppi_optimizer/test/run_projection_followup.sh
+mppi_followup=src/autoware/planning/universe/autoware_mppi_optimizer/test/run_projection_followup.sh
 export MPPI_BENCHMARK_ENVIRONMENT='scalar derivatives; describe actual clock policy and background load'
 bash "$mppi_followup" handoff
 ```
@@ -452,7 +452,7 @@ two store variants from that same build:
 
 ```bash
 source install/setup.zsh
-mppi_followup=src/autoware/universe/planning/autoware_mppi_optimizer/test/run_projection_followup.sh
+mppi_followup=src/autoware/planning/universe/autoware_mppi_optimizer/test/run_projection_followup.sh
 export MPPI_BENCHMARK_ENVIRONMENT='constraint-fixed stores comparison; describe actual clocks and background load'
 bash "$mppi_followup" stores
 ```
@@ -562,7 +562,7 @@ done
 After correctness validation, use the same manually invoked collection modes:
 
 ```bash
-mppi_followup=src/autoware/universe/planning/autoware_mppi_optimizer/test/run_projection_followup.sh
+mppi_followup=src/autoware/planning/universe/autoware_mppi_optimizer/test/run_projection_followup.sh
 bash "$mppi_followup" repeat
 bash "$mppi_followup" nsys
 bash "$mppi_followup" ncu
