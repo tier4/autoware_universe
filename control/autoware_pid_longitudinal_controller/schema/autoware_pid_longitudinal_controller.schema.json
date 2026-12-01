@@ -193,7 +193,7 @@
         },
         "brake_keep_overshoot_dist": {
           "type": "number",
-          "description": "If `enable_brake_keeping_before_stop` is true, the brake keeping is also applied when the ego has passed the stop position by up to this distance [m]. 0 disables it. See [Brake keeping]",
+          "description": "If `enable_brake_keeping_before_stop` is true, the brake keeping is also applied when the ego has passed the stop position, down to this value of stop_dist [m]. Use a negative value for the overshoot side (e.g. -0.5 means up to 0.5 m past the stop position). 0 disables it. See [Brake keeping]",
           "default": "0.0"
         },
         "smooth_stop_max_strong_acc": {

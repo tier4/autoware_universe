@@ -1118,7 +1118,7 @@ PidLongitudinalController::Motion PidLongitudinalController::keepBrakeBeforeStop
   // Keep the brake near the stop position without relying on a zero-velocity stop point.
   // NaN stop_dist makes the range check false, so it never activates.
   const bool is_near_stop =
-    -m_brake_keep_overshoot_dist <= control_data.stop_dist && control_data.stop_dist <= m_brake_keep_dist;
+    m_brake_keep_overshoot_dist <= control_data.stop_dist && control_data.stop_dist <= m_brake_keep_dist;
   const bool is_weak_deceleration =
     m_brake_keeping_acc < target_motion.acc && target_motion.acc < 0.0;
   if (is_near_stop && is_weak_deceleration) {
