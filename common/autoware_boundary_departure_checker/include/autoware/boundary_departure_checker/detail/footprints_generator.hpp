@@ -16,6 +16,7 @@
 #define AUTOWARE__BOUNDARY_DEPARTURE_CHECKER__DETAIL__FOOTPRINTS_GENERATOR_HPP_
 
 #include <autoware/boundary_departure_checker/detail/side_struct.hpp>
+#include <autoware/boundary_departure_checker/parameters.hpp>
 #include <autoware_utils_geometry/boost_geometry.hpp>
 #include <autoware_utils_geometry/geometry.hpp>
 #include <autoware_vehicle_info_utils/vehicle_info.hpp>
@@ -73,12 +74,23 @@ std::vector<TrajectoryPoint> align_to_ego_pose(
  * @param[in] trajectory_points points along the trajectory
  * @param[in] vehicle_info information about the vehicle
  * @param[in] covariance pose covariance to consider for margin
+ * @param[in] offset offset of each side of the footprint
  * @return list of generated footprints
  */
 Footprints generate(
   const std::vector<TrajectoryPoint> & trajectory_points,
   const vehicle_info_utils::VehicleInfo & vehicle_info,
-  const geometry_msgs::msg::PoseWithCovariance & covariance);
+  const geometry_msgs::msg::PoseWithCovariance & covariance,
+  const FootprintOffset & offset = FootprintOffset{});
+
+/**
+ * @brief Check that a footprint offset keeps a valid footprint polygon.
+ * @param[in] vehicle_info information about the vehicle
+ * @param[in] offset offset of each side of the footprint
+ * @return true if the footprint length and width stay finite and more than zero
+ */
+[[nodiscard]] bool is_valid_offset(
+  const vehicle_info_utils::VehicleInfo & vehicle_info, const FootprintOffset & offset);
 
 /**
  * @brief Extract left and right side segments from footprints.

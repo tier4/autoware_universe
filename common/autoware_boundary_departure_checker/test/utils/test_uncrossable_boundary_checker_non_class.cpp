@@ -52,16 +52,17 @@ FootprintSideSegments make_footprint_sides(Segment2d left, Segment2d right)
 }
 
 BoundarySegmentsBySide make_boundaries(
-  const std::vector<Segment2d> & left_segments, const std::vector<Segment2d> & right_segments = {})
+  const std::vector<Segment2d> & left_segments, const std::vector<Segment2d> & right_segments = {},
+  const double z = 0.0)
 {
   BoundarySegmentsBySide boundaries;
   for (const auto & seg : left_segments) {
     boundaries.left.emplace_back(
-      Segment3d{seg.first.to_3d(), seg.second.to_3d()}, IdxForRTreeSegment{1, 0, 1});
+      Segment3d{seg.first.to_3d(z), seg.second.to_3d(z)}, IdxForRTreeSegment{1, 0, 1});
   }
   for (const auto & seg : right_segments) {
     boundaries.right.emplace_back(
-      Segment3d{seg.first.to_3d(), seg.second.to_3d()}, IdxForRTreeSegment{2, 0, 1});
+      Segment3d{seg.first.to_3d(z), seg.second.to_3d(z)}, IdxForRTreeSegment{2, 0, 1});
   }
   return boundaries;
 }
@@ -256,6 +257,113 @@ TEST(UncrossableBoundaryTest, TestRealisticRightLaneDeparture)
   EXPECT_NEAR(result.right[0].lat_dist, 5.6, 1e-6);
   EXPECT_NEAR(result.right[1].lat_dist, 0.0, 1e-6);
   EXPECT_NEAR(result.right[2].lat_dist, -5.6, 1e-6);
+}
+
+// clang-format off
+/**
+ * Footprints in the low boundary tests (ego at the origin, z = 0.0, threshold 0.3 m):
+ *
+ *    Y ^
+ *  1.0 | +---------------+   original footprint side
+ *  0.8 | +---------------+   low boundary footprint side (0.2 m smaller on each side)
+ *  0.0 |        ego                                     ---> X
+ * -0.8 | +---------------+
+ * -1.0 | +---------------+
+ *       -2.0           2.0
+ *
+ * A border with z = 0.1 is low and is measured from the low boundary footprint.
+ * A border with z = 1.0 is tall and is measured from the original footprint.
+ */
+// clang-format on
+TEST(UncrossableBoundaryTest, TestLowBoundaryMeasuredFromLowBoundaryFootprint)
+{
+  // Arrange: a left border at y = 1.5 and z = 0.1, so its height of 0.1 m is lower than 0.3 m.
+  const TrajectoryPoints ego_pred_traj = {make_trajectory_point(0.0, 0.0, 0.0)};
+  const FootprintSideSegmentsArray original_sides = {
+    make_footprint_sides(Segment2d{{2.0, 1.0}, {-2.0, 1.0}}, Segment2d{{2.0, -1.0}, {-2.0, -1.0}})};
+  const FootprintSideSegmentsArray low_boundary_sides = {
+    make_footprint_sides(Segment2d{{2.0, 0.8}, {-2.0, 0.8}}, Segment2d{{2.0, -0.8}, {-2.0, -0.8}})};
+  const auto boundaries = make_boundaries({Segment2d{{-10.0, 1.5}, {10.0, 1.5}}}, {}, 0.1);
+
+  // Act:
+  const auto result = boundary_segment_finder::get_closest_boundary_segments_from_side(
+    ego_pred_traj, boundaries, original_sides, low_boundary_sides, 0.3);
+
+  // Assert: 1.5 - 0.8 = 0.7, from the low boundary footprint side.
+  ASSERT_EQ(result.left.size(), 1U);
+  EXPECT_NEAR(result.left[0].lat_dist, 0.7, 1e-6);
+  EXPECT_NEAR(result.left[0].pt_on_ego.y(), 0.8, 1e-6);
+}
+
+TEST(UncrossableBoundaryTest, TestTallBoundaryMeasuredFromOriginalFootprint)
+{
+  // Arrange: a left border at y = 1.5 and z = 1.0, so its height of 1.0 m is not lower than 0.3 m.
+  const TrajectoryPoints ego_pred_traj = {make_trajectory_point(0.0, 0.0, 0.0)};
+  const FootprintSideSegmentsArray original_sides = {
+    make_footprint_sides(Segment2d{{2.0, 1.0}, {-2.0, 1.0}}, Segment2d{{2.0, -1.0}, {-2.0, -1.0}})};
+  const FootprintSideSegmentsArray low_boundary_sides = {
+    make_footprint_sides(Segment2d{{2.0, 0.8}, {-2.0, 0.8}}, Segment2d{{2.0, -0.8}, {-2.0, -0.8}})};
+  const auto boundaries = make_boundaries({Segment2d{{-10.0, 1.5}, {10.0, 1.5}}}, {}, 1.0);
+
+  // Act:
+  const auto result = boundary_segment_finder::get_closest_boundary_segments_from_side(
+    ego_pred_traj, boundaries, original_sides, low_boundary_sides, 0.3);
+
+  // Assert: 1.5 - 1.0 = 0.5, from the original footprint side.
+  ASSERT_EQ(result.left.size(), 1U);
+  EXPECT_NEAR(result.left[0].lat_dist, 0.5, 1e-6);
+  EXPECT_NEAR(result.left[0].pt_on_ego.y(), 1.0, 1e-6);
+}
+
+TEST(UncrossableBoundaryTest, TestCloserOfLowAndTallBoundaryIsKept)
+{
+  // Arrange: each side has one low border (z = 0.1) and one tall border (z = 1.0).
+  // make_boundaries gives one z to all its segments, so the two groups are made apart and joined.
+  // Left: low at y = 1.3 gives 0.5, tall at y = 1.4 gives 0.4, so the tall border is kept.
+  // Right: low at y = -1.1 gives 0.3, tall at y = -1.5 gives 0.5, so the low border is kept.
+  const TrajectoryPoints ego_pred_traj = {make_trajectory_point(0.0, 0.0, 0.0)};
+  const FootprintSideSegmentsArray original_sides = {
+    make_footprint_sides(Segment2d{{2.0, 1.0}, {-2.0, 1.0}}, Segment2d{{2.0, -1.0}, {-2.0, -1.0}})};
+  const FootprintSideSegmentsArray low_boundary_sides = {
+    make_footprint_sides(Segment2d{{2.0, 0.8}, {-2.0, 0.8}}, Segment2d{{2.0, -0.8}, {-2.0, -0.8}})};
+  auto boundaries = make_boundaries(
+    {Segment2d{{-10.0, 1.3}, {10.0, 1.3}}}, {Segment2d{{-10.0, -1.1}, {10.0, -1.1}}}, 0.1);
+  const auto tall_boundaries = make_boundaries(
+    {Segment2d{{-10.0, 1.4}, {10.0, 1.4}}}, {Segment2d{{-10.0, -1.5}, {10.0, -1.5}}}, 1.0);
+  boundaries.left.push_back(tall_boundaries.left.front());
+  boundaries.right.push_back(tall_boundaries.right.front());
+
+  // Act:
+  const auto result = boundary_segment_finder::get_closest_boundary_segments_from_side(
+    ego_pred_traj, boundaries, original_sides, low_boundary_sides, 0.3);
+
+  // Assert:
+  ASSERT_EQ(result.left.size(), 1U);
+  EXPECT_NEAR(result.left[0].lat_dist, 0.4, 1e-6);
+  EXPECT_NEAR(result.left[0].pt_on_bound.y(), 1.4, 1e-6);
+  ASSERT_EQ(result.right.size(), 1U);
+  EXPECT_NEAR(result.right[0].lat_dist, 0.3, 1e-6);
+  EXPECT_NEAR(result.right[0].pt_on_bound.y(), -1.1, 1e-6);
+}
+
+TEST(UncrossableBoundaryTest, TestZeroHeightThresholdMeasuresFromOriginalFootprint)
+{
+  // Arrange: the same low left border as the low boundary test, but with a threshold of 0.0.
+  const TrajectoryPoints ego_pred_traj = {make_trajectory_point(0.0, 0.0, 0.0)};
+  const FootprintSideSegmentsArray original_sides = {
+    make_footprint_sides(Segment2d{{2.0, 1.0}, {-2.0, 1.0}}, Segment2d{{2.0, -1.0}, {-2.0, -1.0}})};
+  const FootprintSideSegmentsArray low_boundary_sides = {
+    make_footprint_sides(Segment2d{{2.0, 0.8}, {-2.0, 0.8}}, Segment2d{{2.0, -0.8}, {-2.0, -0.8}})};
+  const auto boundaries = make_boundaries({Segment2d{{-10.0, 1.5}, {10.0, 1.5}}}, {}, 0.1);
+
+  // Act:
+  const auto result = boundary_segment_finder::get_closest_boundary_segments_from_side(
+    ego_pred_traj, boundaries, original_sides, low_boundary_sides, 0.0);
+
+  // Assert: the low boundary check is off, so 1.5 - 1.0 = 0.5 from the original footprint side.
+  ASSERT_EQ(result.left.size(), 1U);
+  EXPECT_NEAR(result.left[0].lat_dist, 0.5, 1e-6);
+  EXPECT_NEAR(result.left[0].pt_on_ego.y(), 1.0, 1e-6);
 }
 
 TEST(UncrossableBoundaryUtilsTest, TestCalcJudgeLineDist)
@@ -550,5 +658,46 @@ TEST(UncrossableBoundaryUtilsTest, TestCalcBoundaryHeightZeroLengthSegmentUsesSt
 
   // Assert: no division by zero, the start point z is used.
   EXPECT_DOUBLE_EQ(height, 0.5);
+}
+
+TEST(UncrossableBoundaryUtilsTest, TestSeparateByHeightSplitsAtThreshold)
+{
+  // Arrange: ego at z = 0.0 and a threshold of 0.3 m. Each border is flat, so its height is its z.
+  const auto make_flat_segment = [](const lanelet::Id id, const double z) {
+    return Segment3dWithIdx{Segment3d{{0.0, 1.0, z}, {10.0, 1.0, z}}, IdxForRTreeSegment(id, 0, 1)};
+  };
+  const std::vector<Segment3dWithIdx> segments{
+    make_flat_segment(1, 0.1),    // curb: low
+    make_flat_segment(2, 1.0),    // wall: tall
+    make_flat_segment(3, 0.3),    // at the threshold: tall
+    make_flat_segment(4, -0.2)};  // below ego: low
+  const auto ego_position = autoware_utils_geometry::create_point(5.0, 0.0, 0.0);
+
+  // Act:
+  const auto result = boundary_segment_finder::separate_by_height(segments, ego_position, 0.3);
+
+  // Assert: each group keeps the input order.
+  ASSERT_EQ(result.low.size(), 2U);
+  EXPECT_EQ(result.low[0].second.linestring_id, 1);
+  EXPECT_EQ(result.low[1].second.linestring_id, 4);
+  ASSERT_EQ(result.tall.size(), 2U);
+  EXPECT_EQ(result.tall[0].second.linestring_id, 2);
+  EXPECT_EQ(result.tall[1].second.linestring_id, 3);
+}
+
+TEST(UncrossableBoundaryUtilsTest, TestSeparateByHeightZeroThresholdKeepsAllTall)
+{
+  // Arrange: a border 0.2 m below ego. With a threshold of 0.0, the low boundary check is off.
+  const std::vector<Segment3dWithIdx> segments{
+    {Segment3d{{0.0, 1.0, -0.2}, {10.0, 1.0, -0.2}}, IdxForRTreeSegment(1, 0, 1)}};
+  const auto ego_position = autoware_utils_geometry::create_point(5.0, 0.0, 0.0);
+
+  // Act:
+  const auto result = boundary_segment_finder::separate_by_height(segments, ego_position, 0.0);
+
+  // Assert:
+  EXPECT_TRUE(result.low.empty());
+  ASSERT_EQ(result.tall.size(), 1U);
+  EXPECT_EQ(result.tall[0].second.linestring_id, 1);
 }
 }  // namespace autoware::boundary_departure_checker

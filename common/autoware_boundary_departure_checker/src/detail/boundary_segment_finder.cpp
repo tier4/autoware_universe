@@ -32,6 +32,15 @@ Side<ProjectionsToBound> get_closest_boundary_segments_from_side(
   const TrajectoryPoints & ego_pred_traj, const BoundarySegmentsBySide & boundaries,
   const FootprintSideSegmentsArray & footprints_sides)
 {
+  return get_closest_boundary_segments_from_side(
+    ego_pred_traj, boundaries, footprints_sides, footprints_sides, 0.0);
+}
+
+Side<ProjectionsToBound> get_closest_boundary_segments_from_side(
+  const TrajectoryPoints & ego_pred_traj, const BoundarySegmentsBySide & boundaries,
+  const FootprintSideSegmentsArray & footprints_sides,
+  const FootprintSideSegmentsArray & low_boundary_footprints_sides, const double height_threshold_m)
+{
   Side<ProjectionsToBound> side;
   side.reserve_all(footprints_sides.size());
   Side<bool> has_passed_boundary{false, false};
@@ -43,14 +52,27 @@ Side<ProjectionsToBound> get_closest_boundary_segments_from_side(
     }
 
     const auto & fp = footprints_sides[i];
+    const auto & low_fp = low_boundary_footprints_sides[i];
 
     const auto front_seg = Segment2d(fp.left.first, fp.right.first);
     const auto rear_seg = Segment2d(fp.left.second, fp.right.second);
+    const auto low_front_seg = Segment2d(low_fp.left.first, low_fp.right.first);
+    const auto low_rear_seg = Segment2d(low_fp.left.second, low_fp.right.second);
 
     side.for_each([&](auto key_constant, auto & side_value) {
       constexpr SideKey side_key = key_constant.value;
+      const auto boundaries_by_height = separate_by_height(
+        boundaries[side_key], ego_pred_traj[i].pose.position, height_threshold_m);
+
       auto closest_bound = geometry_projection::find_closest_segment(
-        fp[side_key], front_seg, rear_seg, i, boundaries[side_key]);
+        fp[side_key], front_seg, rear_seg, i, boundaries_by_height.tall);
+      if (!boundaries_by_height.low.empty()) {
+        auto closest_low_bound = geometry_projection::find_closest_segment(
+          low_fp[side_key], low_front_seg, low_rear_seg, i, boundaries_by_height.low);
+        if (closest_low_bound.lat_dist < closest_bound.lat_dist) {
+          closest_bound = std::move(closest_low_bound);
+        }
+      }
 
       if (
         closest_bound.lat_dist > 0.0 &&
@@ -130,6 +152,23 @@ double calc_boundary_height(
 
   const double boundary_z = start.z() + ratio * (end.z() - start.z());
   return boundary_z - ego_position.z;
+}
+
+BoundarySegmentsByHeight separate_by_height(
+  const std::vector<Segment3dWithIdx> & segments, const Point & ego_position,
+  const double height_threshold_m)
+{
+  BoundarySegmentsByHeight result;
+  for (const auto & segment : segments) {
+    const bool is_low = height_threshold_m > 0.0 &&
+                        calc_boundary_height(segment.first, ego_position) < height_threshold_m;
+    if (is_low) {
+      result.low.push_back(segment);
+    } else {
+      result.tall.push_back(segment);
+    }
+  }
+  return result;
 }
 
 std::vector<Segment3dWithIdx> find_closest_boundary_segments(
