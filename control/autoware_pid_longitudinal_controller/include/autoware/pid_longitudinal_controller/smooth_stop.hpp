@@ -39,8 +39,9 @@ public:
    * @brief initialize the state of the smooth stop
    * @param [in] pred_vel_in_target predicted ego velocity when the stop command will be executed
    * @param [in] pred_stop_dist predicted stop distance when the stop command will be executed
+   * @param [in] now current time of the controller's clock
    */
-  void init(const double pred_vel_in_target, const double pred_stop_dist);
+  void init(const double pred_vel_in_target, const double pred_stop_dist, const rclcpp::Time & now);
 
   /**
    * @brief set the parameters of this smooth stop
@@ -66,10 +67,11 @@ public:
    * @brief predict time when car stops by fitting some latest observed velocity history
    *        with linear function (v = at + b)
    * @param [in] vel_hist history of previous ego velocities as (rclcpp::Time, double[m/s]) pairs
+   * @param [in] now current time of the controller's clock, the clock that stamped vel_hist
    * @throw std::runtime_error if parameters have not been set
    */
   std::experimental::optional<double> calcTimeToStop(
-    const std::vector<std::pair<rclcpp::Time, double>> & vel_hist) const;
+    const std::vector<std::pair<rclcpp::Time, double>> & vel_hist, const rclcpp::Time & now) const;
 
   /**
    * @brief calculate accel command while stopping
@@ -82,12 +84,13 @@ public:
    * @param [in] current_acc current acceleration of ego [m/s²]
    * @param [in] vel_hist history of previous ego velocities as (rclcpp::Time, double[m/s]) pairs
    * @param [in] delay_time assumed time delay when the stop command will actually be executed
+   * @param [in] now current time of the controller's clock, the clock that stamped vel_hist
    * @throw std::runtime_error if parameters have not been set
    */
   double calculate(
     const double stop_dist, const double current_vel, const double current_acc,
     const std::vector<std::pair<rclcpp::Time, double>> & vel_hist, const double delay_time,
-    DebugValues & debug_values);
+    const rclcpp::Time & now, DebugValues & debug_values);
 
 private:
   struct Params
