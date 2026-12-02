@@ -161,6 +161,9 @@ TrajectorySelectorNode::take_validator_data()
     return tl::make_unexpected("Lanelet map does not contain any lanelets");
   }
 
+  // The route handler builds the routing graph at each new map, in map_callback.
+  context.routing_graph = route_handler_ptr_->getRoutingGraphPtr();
+
   return context;
 }
 
