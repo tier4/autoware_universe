@@ -66,13 +66,13 @@ Trajectory get_trajectory_from_poses(
 
 std::vector<float> denormalize_prediction(const std::vector<float> & prediction)
 {
-  const size_t trajectory_size = static_cast<size_t>(MAX_NUM_AGENTS) * OUTPUT_T * POSE_DIM;
+  const size_t trajectory_size = static_cast<size_t>(MAX_NUM_AGENTS) * OUTPUT_T * OUTPUT_DIM;
   if (prediction.empty() || prediction.size() % trajectory_size != 0) {
     throw std::runtime_error("Unsupported prediction shape for trajectory denormalization.");
   }
 
   std::vector<float> denormalized = prediction;
-  for (size_t index = 0; index < denormalized.size(); index += POSE_DIM) {
+  for (size_t index = 0; index < denormalized.size(); index += OUTPUT_DIM) {
     denormalized[index] *= POSITION_SCALE;
     denormalized[index + 1] *= POSITION_SCALE;
     const float norm = std::hypot(denormalized[index + 2], denormalized[index + 3]);
@@ -87,10 +87,10 @@ std::vector<float> denormalize_prediction(const std::vector<float> & prediction)
 std::vector<std::vector<std::vector<Eigen::Matrix4d>>> parse_predictions(
   const std::vector<float> & prediction, const Eigen::Matrix4d & transform_ego_to_map)
 {
-  const int64_t batch_size = prediction.size() / (MAX_NUM_AGENTS * OUTPUT_T * POSE_DIM);
+  const int64_t batch_size = prediction.size() / (MAX_NUM_AGENTS * OUTPUT_T * OUTPUT_DIM);
 
   // Ensure prediction has enough data
-  const size_t required_size = batch_size * MAX_NUM_AGENTS * OUTPUT_T * POSE_DIM;
+  const size_t required_size = batch_size * MAX_NUM_AGENTS * OUTPUT_T * OUTPUT_DIM;
   if (prediction.size() < required_size) {
     throw std::runtime_error(
       "Prediction vector size (" + std::to_string(prediction.size()) +
@@ -107,7 +107,7 @@ std::vector<std::vector<std::vector<Eigen::Matrix4d>>> parse_predictions(
     for (int64_t agent_idx = 0; agent_idx < MAX_NUM_AGENTS; ++agent_idx) {
       for (int64_t time_idx = 0; time_idx < OUTPUT_T; ++time_idx) {
         const int64_t pred_base_idx =
-          (batch_idx * MAX_NUM_AGENTS * OUTPUT_T + agent_idx * OUTPUT_T + time_idx) * POSE_DIM;
+          (batch_idx * MAX_NUM_AGENTS * OUTPUT_T + agent_idx * OUTPUT_T + time_idx) * OUTPUT_DIM;
 
         const double x = static_cast<double>(prediction[pred_base_idx + 0]);
         const double y = static_cast<double>(prediction[pred_base_idx + 1]);

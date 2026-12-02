@@ -73,7 +73,14 @@ inline constexpr int64_t INPUT_T_WITH_CURRENT = INPUT_T + 1;  // Including curre
 inline constexpr double HISTORY_WINDOW_S = 0.1 * static_cast<double>(INPUT_T_WITH_CURRENT) + 0.5;
 inline constexpr int64_t OUTPUT_T = 80;  // Output timestamp number
 inline constexpr int64_t POSE_DIM = 4;   // x, y, cos(yaw), sin(yaw)
-inline constexpr std::array<int64_t, 4> OUTPUT_SHAPE = {1, MAX_NUM_AGENTS, OUTPUT_T, POSE_DIM};
+// Model trajectory output per agent and step:
+// [x / POSITION_SCALE, y / POSITION_SCALE, cos(yaw), sin(yaw), velocity [m/s],
+//  steering_tire_angle [rad], acceleration [m/s^2]]. Neighbor slots carry zero motion values.
+inline constexpr int64_t OUTPUT_IDX_VELOCITY = 4;
+inline constexpr int64_t OUTPUT_IDX_STEERING = 5;
+inline constexpr int64_t OUTPUT_IDX_ACCELERATION = 6;
+inline constexpr int64_t OUTPUT_DIM = 7;
+inline constexpr std::array<int64_t, 4> OUTPUT_SHAPE = {1, MAX_NUM_AGENTS, OUTPUT_T, OUTPUT_DIM};
 
 inline constexpr int64_t TURN_INDICATOR_OUTPUT_DISABLE = 0;
 inline constexpr int64_t TURN_INDICATOR_OUTPUT_ENABLE_LEFT = 1;
@@ -82,7 +89,7 @@ inline constexpr int64_t TURN_INDICATOR_OUTPUT_DIM = 3;
 inline constexpr std::array<int64_t, 2> TURN_INDICATOR_LOGIT_SHAPE = {1, TURN_INDICATOR_OUTPUT_DIM};
 
 inline constexpr std::array<int64_t, 4> INITIAL_NOISE_SHAPE = {
-  1, MAX_NUM_AGENTS, OUTPUT_T, POSE_DIM};
+  1, MAX_NUM_AGENTS, OUTPUT_T, OUTPUT_DIM};
 // Model inputs
 inline constexpr std::array<int64_t, 3> EGO_HISTORY_SHAPE = {1, INPUT_T + 1, EGO_HISTORY_DIM};
 inline constexpr std::array<int64_t, 4> NEIGHBOR_SHAPE = {
