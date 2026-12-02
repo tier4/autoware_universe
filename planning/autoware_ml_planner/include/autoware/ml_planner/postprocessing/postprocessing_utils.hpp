@@ -93,6 +93,21 @@ Trajectory create_ego_trajectory(
   int64_t batch_index);
 
 /**
+ * @brief Overwrite the ego trajectory's motion fields with the model's own predictions.
+ *
+ * Sets longitudinal_velocity_mps, front_wheel_angle_rad and acceleration_mps2 of each point
+ * from the velocity, steering and acceleration channels of the ego output, replacing the
+ * values derived from the point spacing by create_ego_trajectory. The trajectory optimization
+ * uses them as feedforward references.
+ *
+ * @param trajectory Ego trajectory of `batch_index`, OUTPUT_T points.
+ * @param prediction Denormalized model output (B, MAX_NUM_AGENTS, OUTPUT_T, OUTPUT_DIM).
+ * @param batch_index The batch index of the trajectory.
+ */
+void set_ego_motion_from_prediction(
+  Trajectory & trajectory, const std::vector<float> & prediction, int64_t batch_index);
+
+/**
  * @brief Counts valid elements in a tensor with shape (B, len, dim2, dim3).
  * An element is considered valid if not all values in the (dim2, dim3) block are zero.
  *

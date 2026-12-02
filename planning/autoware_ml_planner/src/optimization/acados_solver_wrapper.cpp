@@ -211,9 +211,9 @@ SolverSolution AcadosSolverWrapper::solve(
   //   W_pos = R(yaw_ref) * diag(w_lon, w_lat) * R(yaw_ref)^T.
   // acados scales stage costs by dt; multiply by 1/dt (= N/Tf) so the configured weights
   // keep a per-sample magnitude (same convention as generate_solver.py).
-  // y = [x, y, yaw, v, delta, a, jerk, delta_rate]. The v, delta, and a references remain
-  // zero unless another term supplies one, so their weights penalize state magnitude.
-  // Jerk is the longitudinal input and is regularized toward zero.
+  // y = [x, y, yaw, v, delta, a, jerk, delta_rate]. v, delta and a reference the model's
+  // predicted velocity, steering angle and acceleration (feedforward). The inputs (jerk,
+  // steering rate) are regularized toward zero.
   //
   // Temporal consistency adds a second penalty on position, yaw and velocity whose
   // reference is the previous cycle's plan. Weights and references are written together
@@ -237,7 +237,6 @@ SolverSolution AcadosSolverWrapper::solve(
 
   std::array<double, gen_ny * gen_ny> stage_weight_matrix{};
   stage_weight_matrix[kDelta * gen_ny + kDelta] = unscale * impl_->params.weight_steering_angle;
-  stage_weight_matrix[kA * gen_ny + kA] = unscale * impl_->params.weight_acceleration;
   stage_weight_matrix[kYJerk * gen_ny + kYJerk] = unscale * impl_->params.weight_jerk;
   stage_weight_matrix[kYDeltaRate * gen_ny + kYDeltaRate] =
     unscale * impl_->params.weight_steering_rate;
@@ -256,8 +255,12 @@ SolverSolution AcadosSolverWrapper::solve(
     auto blended_position = position_ref;
     double yaw_weight = impl_->params.weight_yaw;
     double velocity_weight = impl_->params.weight_velocity;
+    double acceleration_weight = impl_->params.weight_acceleration;
     double blended_yaw = yaw_ref;
-    double blended_velocity = 0.0;
+    // Feedforward: the model's predicted velocity and acceleration.
+    double blended_velocity = is_initial_stage ? x0[kV] : ref.velocity;
+    double blended_acceleration = is_initial_stage ? x0[kA] : ref.acceleration;
+    const double steering_ref = is_initial_stage ? x0[kDelta] : ref.steering_angle;
 
     if (use_temporal && !is_initial_stage) {
       const auto & previous = (*temporal_references)[stage - 1];
@@ -266,6 +269,7 @@ SolverSolution AcadosSolverWrapper::solve(
       const double t_lat = scale * temporal.weight_lateral;
       const double t_yaw = scale * temporal.weight_yaw;
       const double t_velocity = scale * temporal.weight_velocity;
+      const double t_acceleration = scale * temporal.weight_acceleration;
       const auto temporal_block = position_block(previous.yaw, t_lon, t_lat);
       block = {
         track_block[0] + temporal_block[0], track_block[1] + temporal_block[1],
@@ -274,10 +278,12 @@ SolverSolution AcadosSolverWrapper::solve(
         track_block, position_ref, temporal_block, {previous.x, previous.y}, block);
       blended_yaw = blend_reference(yaw_weight, yaw_ref, t_yaw, previous.yaw);
       yaw_weight += t_yaw;
-      // The tracking term references velocity to zero, i.e. it penalizes magnitude; the
-      // blend therefore pulls toward a fraction of the previous velocity.
-      blended_velocity = blend_reference(velocity_weight, 0.0, t_velocity, previous.velocity);
+      blended_velocity =
+        blend_reference(velocity_weight, blended_velocity, t_velocity, previous.velocity);
       velocity_weight += t_velocity;
+      blended_acceleration = blend_reference(
+        acceleration_weight, blended_acceleration, t_acceleration, previous.acceleration);
+      acceleration_weight += t_acceleration;
     }
 
     stage_weight_matrix[0] = unscale * block[0];
@@ -286,12 +292,13 @@ SolverSolution AcadosSolverWrapper::solve(
     stage_weight_matrix[gen_ny] = unscale * block[2];
     stage_weight_matrix[2 * gen_ny + 2] = unscale * yaw_weight;
     stage_weight_matrix[3 * gen_ny + 3] = unscale * velocity_weight;
+    stage_weight_matrix[kA * gen_ny + kA] = unscale * acceleration_weight;
     ocp_nlp_cost_model_set(
       impl_->config, impl_->dims, impl_->in, static_cast<int>(stage), "W",
       stage_weight_matrix.data());
 
-    yref = {
-      blended_position[0], blended_position[1], blended_yaw, blended_velocity, 0.0, 0.0, 0.0, 0.0};
+    yref = {blended_position[0], blended_position[1], blended_yaw, blended_velocity,
+            steering_ref, blended_acceleration, 0.0, 0.0};
     ocp_nlp_cost_model_set(
       impl_->config, impl_->dims, impl_->in, static_cast<int>(stage), "yref", yref.data());
   }
@@ -302,18 +309,20 @@ SolverSolution AcadosSolverWrapper::solve(
   const auto & terminal_ref = references[gen_n - 1];
   std::array<double, 2> terminal_position{terminal_ref.x, terminal_ref.y};
   double terminal_yaw = terminal_ref.yaw;
-  double terminal_velocity = 0.0;
   if (goal_terminal_reference) {
     terminal_position = {goal_terminal_reference->x, goal_terminal_reference->y};
     terminal_yaw = goal_terminal_reference->yaw;
-    terminal_velocity = goal_terminal_reference->velocity;
   }
   auto terminal_block = position_block(terminal_yaw, w_lon, w_lat);
   for (auto & entry : terminal_block) {
     entry *= terminal_scale;
   }
   double terminal_yaw_weight = terminal_scale * impl_->params.weight_yaw;
+  // Feedforward on the predicted velocity and acceleration, as for the stages.
   double terminal_velocity_weight = terminal_scale * impl_->params.weight_velocity;
+  double terminal_velocity = terminal_ref.velocity;
+  double terminal_acceleration_weight = terminal_scale * impl_->params.weight_acceleration;
+  double terminal_acceleration = terminal_ref.acceleration;
   if (goal_terminal_reference) {
     const auto goal_block = position_block(
       goal_terminal_reference->yaw, impl_->params.goal.weight_longitudinal,
@@ -322,6 +331,9 @@ SolverSolution AcadosSolverWrapper::solve(
       terminal_block[i] += goal_block[i];
     }
     terminal_yaw_weight += impl_->params.goal.weight_yaw;
+    terminal_velocity = blend_reference(
+      terminal_velocity_weight, terminal_velocity, impl_->params.goal.weight_velocity,
+      goal_terminal_reference->velocity);
     terminal_velocity_weight += impl_->params.goal.weight_velocity;
   }
   if (use_temporal) {
@@ -331,6 +343,7 @@ SolverSolution AcadosSolverWrapper::solve(
     const double t_lat = scale * temporal.weight_lateral;
     const double t_yaw = scale * temporal.weight_yaw;
     const double t_velocity = scale * temporal.weight_velocity;
+    const double t_acceleration = scale * temporal.weight_acceleration;
     const auto temporal_block = position_block(previous.yaw, t_lon, t_lat);
     auto summed_block = terminal_block;
     for (size_t i = 0; i < summed_block.size(); ++i) {
@@ -344,6 +357,9 @@ SolverSolution AcadosSolverWrapper::solve(
     terminal_velocity =
       blend_reference(terminal_velocity_weight, terminal_velocity, t_velocity, previous.velocity);
     terminal_velocity_weight += t_velocity;
+    terminal_acceleration = blend_reference(
+      terminal_acceleration_weight, terminal_acceleration, t_acceleration, previous.acceleration);
+    terminal_acceleration_weight += t_acceleration;
   }
   std::array<double, gen_nyn * gen_nyn> terminal_weight_matrix{};
   terminal_weight_matrix[0] = terminal_block[0];
@@ -354,21 +370,35 @@ SolverSolution AcadosSolverWrapper::solve(
   terminal_weight_matrix[3 * gen_nyn + 3] = terminal_velocity_weight;
   terminal_weight_matrix[kDelta * gen_nyn + kDelta] =
     terminal_scale * impl_->params.weight_steering_angle;
-  terminal_weight_matrix[kA * gen_nyn + kA] = terminal_scale * impl_->params.weight_acceleration;
+  terminal_weight_matrix[kA * gen_nyn + kA] = terminal_acceleration_weight;
   ocp_nlp_cost_model_set(
     impl_->config, impl_->dims, impl_->in, static_cast<int>(gen_n), "W",
     terminal_weight_matrix.data());
 
   std::array<double, gen_nyn> yref_e{
-    terminal_position[0], terminal_position[1], terminal_yaw, terminal_velocity, 0.0, 0.0};
+    terminal_position[0], terminal_position[1], terminal_yaw, terminal_velocity,
+    terminal_ref.steering_angle, terminal_acceleration};
   ocp_nlp_cost_model_set(
     impl_->config, impl_->dims, impl_->in, static_cast<int>(gen_n), "yref", yref_e.data());
 
-  // Initial guess: previous solution shifted by one stage, or the initial state.
+  // Initial guess: previous solution shifted by one stage. Without one, the initial state,
+  // or with a feedforward weight the reference pose with the predicted velocity, steering angle
+  // and acceleration, which is close to the solution when those weights are large.
+  const bool feedforward_guess = impl_->params.weight_velocity > 0.0 ||
+                                 impl_->params.weight_acceleration > 0.0 ||
+                                 impl_->params.weight_steering_angle > 0.0;
   for (size_t stage = 0; stage <= gen_n; ++stage) {
     std::array<double, gen_nx> x_guess = x0;
     if (warm_start != nullptr) {
       x_guess = warm_start->states[std::min(stage + 1, gen_n)];
+    } else if (feedforward_guess && stage > 0) {
+      const auto & ref = references[stage - 1];
+      x_guess[kX] = ref.x;
+      x_guess[kY] = ref.y;
+      x_guess[kPsi] = ref.yaw;
+      x_guess[kV] = ref.velocity;
+      x_guess[kDelta] = ref.steering_angle;
+      x_guess[kA] = ref.acceleration;
     }
     ocp_nlp_out_set(
       impl_->config, impl_->dims, impl_->out, impl_->in, static_cast<int>(stage), "x",

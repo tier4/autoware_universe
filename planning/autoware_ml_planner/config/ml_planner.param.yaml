@@ -17,9 +17,11 @@
       weight_longitudinal: 0.5       # tracking weight along the reference heading [1/m^2]
       weight_lateral: 0.5            # tracking weight perpendicular to the reference heading [1/m^2]
       weight_yaw: 0.05               # tracking weight for heading [1/rad^2]
-      weight_velocity: 0.01          # penalizes squared velocity magnitude
-      weight_steering_angle: 1.0     # penalizes squared steering-angle magnitude
-      weight_acceleration: 0.0       # penalizes squared acceleration-state magnitude
+      # Feedforward: velocity / acceleration track the model's predicted values. Position stays
+      # tracked and corrects the drift; 0 disables.
+      weight_velocity: 0.0           # [1/(m/s)^2]
+      weight_acceleration: 2.0       # strong feedforward on acceleration [1/(m/s^2)^2]
+      weight_steering_angle: 0.3     # weak feedforward on the predicted steering angle [1/rad^2]
       weight_jerk: 0.1               # regularization weight on the jerk input
       weight_steering_rate: 10.0     # regularization weight on steering rate input
       terminal_weight_scale: 2.5     # terminal state weight = scale * stage weight
@@ -52,6 +54,7 @@
         weight_lateral: 20.0         # main term: no lateral jumps between cycles [1/m^2]
         weight_yaw: 0.2             # [1/rad^2]
         weight_velocity: 0.4        # keeps the speed profile from being re-planned
+        weight_acceleration: 0.4    # same for the acceleration profile [1/(m/s^2)^2]
         decay_time_constant_s: 1.0  # <= 0 keeps the weights uniform over the horizon [s]
         far_weight_ratio: 0.5      # weight fraction remaining at the far end, in [0, 1]
     road_border_avoidance:

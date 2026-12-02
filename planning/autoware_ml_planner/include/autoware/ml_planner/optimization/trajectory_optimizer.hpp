@@ -47,10 +47,11 @@ struct OptimizationResult
 /**
  * @brief Optimizes the raw ML planner trajectory with an acados OCP.
  *
- * The raw model output is a noisy, pose-only 80-point sequence (t = 0.1..8.0 s) that
- * does not start at base_link. This class solves a kinematic bicycle OCP (states include
- * acceleration; inputs are jerk and steering rate) tracking that sequence, with the initial
- * state fixed to the current ego state. The result is an 80-point trajectory (t = 0.1..8.0 s, same
+ * The raw model output is a noisy 80-point sequence (t = 0.1..8.0 s) of poses with predicted
+ * velocity, steering and acceleration, and does not start at base_link. This class solves a
+ * kinematic bicycle OCP (states include acceleration; inputs are jerk and steering rate)
+ * tracking the poses, with the predicted velocity, acceleration and steering angle as feedforward
+ * references (weight_velocity / weight_acceleration / weight_steering_angle) and the initial state fixed to the current ego state. The result is an 80-point trajectory (t = 0.1..8.0 s, same
  * timing convention as the raw output) that is dynamically consistent with the current ego state
  * and carries velocity, acceleration and steering profiles.
  */

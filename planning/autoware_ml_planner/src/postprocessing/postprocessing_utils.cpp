@@ -222,6 +222,26 @@ Trajectory create_ego_trajectory(
   return get_trajectory_from_poses(ego_poses, base_x, base_y, base_z, stamp);
 }
 
+void set_ego_motion_from_prediction(
+  Trajectory & trajectory, const std::vector<float> & prediction, const int64_t batch_index)
+{
+  const size_t batch_stride = static_cast<size_t>(MAX_NUM_AGENTS * OUTPUT_T * OUTPUT_DIM);
+  const size_t ego_offset = static_cast<size_t>(batch_index) * batch_stride;  // ego is agent 0
+  if (
+    batch_index < 0 || ego_offset + batch_stride > prediction.size() ||
+    trajectory.points.size() > static_cast<size_t>(OUTPUT_T)) {
+    throw std::out_of_range(
+      "set_ego_motion_from_prediction: invalid batch_index " + std::to_string(batch_index));
+  }
+  for (size_t t = 0; t < trajectory.points.size(); ++t) {
+    const float * step = prediction.data() + ego_offset + t * OUTPUT_DIM;
+    auto & point = trajectory.points[t];
+    point.longitudinal_velocity_mps = step[OUTPUT_IDX_VELOCITY];
+    point.front_wheel_angle_rad = step[OUTPUT_IDX_STEERING];
+    point.acceleration_mps2 = step[OUTPUT_IDX_ACCELERATION];
+  }
+}
+
 int64_t count_valid_elements(
   const xt::xarray<float> & data, int64_t len, int64_t dim2, int64_t dim3, int64_t batch_idx)
 {

@@ -77,6 +77,8 @@ bool optimization_params_changed(
          lhs.temporal_consistency.weight_lateral != rhs.temporal_consistency.weight_lateral ||
          lhs.temporal_consistency.weight_yaw != rhs.temporal_consistency.weight_yaw ||
          lhs.temporal_consistency.weight_velocity != rhs.temporal_consistency.weight_velocity ||
+         lhs.temporal_consistency.weight_acceleration !=
+           rhs.temporal_consistency.weight_acceleration ||
          lhs.temporal_consistency.decay_time_constant_s !=
            rhs.temporal_consistency.decay_time_constant_s ||
          lhs.temporal_consistency.far_weight_ratio != rhs.temporal_consistency.far_weight_ratio;
@@ -396,6 +398,9 @@ PlannerOutput MLPlannerCore::create_planner_output(
   for (int i = 0; i < params_.batch_size; i++) {
     auto trajectory = postprocess::create_ego_trajectory(
       agent_poses, timestamp, kinematic_state.pose.pose.position, i);
+    // The model's own velocity, steering and acceleration replace the finite differences of
+    // the positions; the optimizer uses them as feedforward references.
+    postprocess::set_ego_motion_from_prediction(trajectory, denormalized_predictions, i);
 
     if (i == 0) {
       // Keep the untouched model output for the debug topics.

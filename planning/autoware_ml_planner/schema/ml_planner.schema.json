@@ -113,21 +113,21 @@
             },
             "weight_velocity": {
               "type": "number",
-              "default": 0.01,
+              "default": 0.0,
               "minimum": 0.0,
-              "description": "Weight on squared velocity magnitude relative to zero"
+              "description": "Feedforward weight pulling the velocity toward the model's predicted velocity [1/(m/s)^2]; 0 disables"
             },
             "weight_steering_angle": {
               "type": "number",
-              "default": 1.0,
+              "default": 0.3,
               "minimum": 0.0,
-              "description": "Weight on squared steering-angle magnitude relative to zero"
+              "description": "Feedforward weight pulling the steering angle toward the model's predicted steering angle [1/rad^2]; keep it weak, the lateral position term leads. 0 disables"
             },
             "weight_acceleration": {
               "type": "number",
-              "default": 0.0,
+              "default": 2.0,
               "minimum": 0.0,
-              "description": "Weight on squared acceleration-state magnitude relative to zero"
+              "description": "Feedforward weight pulling the acceleration toward the model's predicted acceleration [1/(m/s^2)^2]; the longitudinal position term corrects the drift. 0 disables"
             },
             "weight_jerk": {
               "type": "number",
@@ -262,6 +262,12 @@
                   "default": 0.4,
                   "minimum": 0.0,
                   "description": "Consistency weight for velocity; keeps the speed profile from being re-planned every cycle"
+                },
+                "weight_acceleration": {
+                  "type": "number",
+                  "default": 0.0,
+                  "minimum": 0.0,
+                  "description": "Consistency weight for acceleration [1/(m/s^2)^2]"
                 },
                 "decay_time_constant_s": {
                   "type": "number",

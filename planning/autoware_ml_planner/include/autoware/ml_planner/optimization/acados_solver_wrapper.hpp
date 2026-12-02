@@ -44,14 +44,18 @@ constexpr size_t kYJerk = opt_nx + kJerk;
 constexpr size_t kYDeltaRate = opt_nx + kDeltaRate;
 
 /// Per-stage tracking reference (positions in the solver's local frame).
-/// Only pose is tracked: the model outputs positions and headings only, so no velocity
-/// reference exists. The velocity profile emerges from the time-indexed position tracking
-/// and the input regularization/bounds.
+/// The pose is tracked by the position / yaw terms. The model's velocity, acceleration and
+/// steering angle are feedforward references: their weights (weight_velocity,
+/// weight_acceleration, weight_steering_angle) pull the solution toward them while the position
+/// terms correct the drift.
 struct StageReference
 {
   double x{0.0};
   double y{0.0};
   double yaw{0.0};
+  double velocity{0.0};
+  double acceleration{0.0};
+  double steering_angle{0.0};
 };
 
 struct GoalTerminalReference
@@ -66,8 +70,7 @@ struct GoalTerminalReference
  * @brief Per-stage reference for the temporal consistency term (solver's local frame).
  *
  * This is where the previous cycle's plan said the vehicle would be at this stage's absolute
- * time. Unlike the model output it carries a velocity, because it comes from a solved
- * trajectory rather than from the pose-only model output.
+ * time, including the solved velocity and acceleration.
  */
 struct StageTemporalReference
 {
@@ -75,6 +78,7 @@ struct StageTemporalReference
   double y{0.0};
   double yaw{0.0};
   double velocity{0.0};
+  double acceleration{0.0};
 };
 
 struct SolverSolution

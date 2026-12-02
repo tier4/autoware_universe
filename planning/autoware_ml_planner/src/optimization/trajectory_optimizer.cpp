@@ -95,6 +95,17 @@ OptimizationResult TrajectoryOptimizer::optimize(
     const double raw_yaw = yaw_from_quaternion(point.pose.orientation);
     ref.yaw = previous_yaw + autoware_utils::normalize_radian(raw_yaw - previous_yaw);
     previous_yaw = ref.yaw;
+    // Feedforward references: the model's predicted velocity, acceleration and steering
+    // angle, clamped to the state bounds.
+    ref.velocity = std::clamp(
+      static_cast<double>(point.longitudinal_velocity_mps), params_.min_velocity_mps,
+      params_.max_velocity_mps);
+    ref.acceleration = std::clamp(
+      static_cast<double>(point.acceleration_mps2), params_.min_acceleration_mps2,
+      params_.max_acceleration_mps2);
+    ref.steering_angle = std::clamp(
+      static_cast<double>(point.front_wheel_angle_rad), -max_steering_angle_rad_,
+      max_steering_angle_rad_);
   }
 
   if (goal_pose) {
@@ -204,7 +215,8 @@ OptimizationResult TrajectoryOptimizer::optimize(
       const double previous_yaw = interpolate(from[2], to[2]);
       ref.yaw =
         references[k].yaw + autoware_utils::normalize_radian(previous_yaw - references[k].yaw);
-      ref.velocity = interpolate(from[3], to[3]);
+      ref.velocity = interpolate(from[kV], to[kV]);
+      ref.acceleration = interpolate(from[kA], to[kA]);
     }
     temporal_references_ptr = &temporal_references;
     result.temporal_applied = true;

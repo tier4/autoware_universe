@@ -36,11 +36,15 @@ struct TrajectoryOptimizationParams
   double weight_longitudinal{0.5};
   double weight_lateral{0.5};
   double weight_yaw{0.05};
-  // Penalize velocity, steering-angle, and acceleration magnitude relative to zero.
-  // Acceleration is a state; jerk is the longitudinal input that is minimized.
-  double weight_velocity{0.01};
-  double weight_steering_angle{1.0};
-  double weight_acceleration{0.0};
+  // Feedforward: velocity and acceleration (a state) track the model's predicted velocity and
+  // acceleration. The longitudinal position term stays as the feedback that corrects drift and
+  // anchors stop positions. 0 disables.
+  double weight_velocity{0.0};
+  double weight_acceleration{2.0};
+  // Weak feedforward on the predicted steering angle: the lateral position term leads, and the
+  // prediction is unreliable at large angles (training target clip). 0 disables.
+  double weight_steering_angle{0.3};
+  // Jerk is the longitudinal input that is minimized.
   double weight_jerk{0.1};
   double weight_steering_rate{10.0};
   // Terminal state weight = terminal_weight_scale * stage state weight.
@@ -111,6 +115,7 @@ struct TrajectoryOptimizationParams
     double weight_lateral{2.0};
     double weight_yaw{0.2};
     double weight_velocity{0.4};
+    double weight_acceleration{0.0};
     /// Time constant of the decay over the horizon [s]. <= 0 keeps the weights uniform.
     double decay_time_constant_s{1.0};
     /// Fraction of the weight that remains at the far end of the horizon, in [0, 1].

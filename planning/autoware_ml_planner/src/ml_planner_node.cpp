@@ -182,11 +182,11 @@ void MLPlanner::set_up_params()
     this->declare_parameter<double>("trajectory_optimization.weight_lateral", 0.5);
   opt.weight_yaw = this->declare_parameter<double>("trajectory_optimization.weight_yaw", 0.05);
   opt.weight_velocity =
-    this->declare_parameter<double>("trajectory_optimization.weight_velocity", 0.01);
+    this->declare_parameter<double>("trajectory_optimization.weight_velocity", 0.0);
   opt.weight_steering_angle =
-    this->declare_parameter<double>("trajectory_optimization.weight_steering_angle", 1.0);
+    this->declare_parameter<double>("trajectory_optimization.weight_steering_angle", 0.3);
   opt.weight_acceleration =
-    this->declare_parameter<double>("trajectory_optimization.weight_acceleration", 0.0);
+    this->declare_parameter<double>("trajectory_optimization.weight_acceleration", 2.0);
   opt.weight_jerk = this->declare_parameter<double>("trajectory_optimization.weight_jerk", 0.1);
   opt.weight_steering_rate =
     this->declare_parameter<double>("trajectory_optimization.weight_steering_rate", 10.0);
@@ -234,6 +234,8 @@ void MLPlanner::set_up_params()
     this->declare_parameter<double>("trajectory_optimization.temporal_consistency.weight_yaw", 0.2);
   temporal.weight_velocity = this->declare_parameter<double>(
     "trajectory_optimization.temporal_consistency.weight_velocity", 0.4);
+  temporal.weight_acceleration = this->declare_parameter<double>(
+    "trajectory_optimization.temporal_consistency.weight_acceleration", 0.0);
   temporal.decay_time_constant_s = this->declare_parameter<double>(
     "trajectory_optimization.temporal_consistency.decay_time_constant_s", 1.0);
   temporal.far_weight_ratio = this->declare_parameter<double>(
@@ -438,6 +440,9 @@ SetParametersResult MLPlanner::on_parameter(const std::vector<rclcpp::Parameter>
     parameters, "trajectory_optimization.temporal_consistency.weight_velocity",
     temporal.weight_velocity);
   update_param<double>(
+    parameters, "trajectory_optimization.temporal_consistency.weight_acceleration",
+    temporal.weight_acceleration);
+  update_param<double>(
     parameters, "trajectory_optimization.temporal_consistency.decay_time_constant_s",
     temporal.decay_time_constant_s);
   update_param<double>(
@@ -577,7 +582,8 @@ SetParametersResult MLPlanner::on_parameter(const std::vector<rclcpp::Parameter>
     const auto & temporal = opt.temporal_consistency;
     if (
       temporal.weight_longitudinal < 0.0 || temporal.weight_lateral < 0.0 ||
-      temporal.weight_yaw < 0.0 || temporal.weight_velocity < 0.0) {
+      temporal.weight_yaw < 0.0 || temporal.weight_velocity < 0.0 ||
+      temporal.weight_acceleration < 0.0) {
       return failure("temporal consistency weights must be non-negative");
     }
     if (temporal.far_weight_ratio < 0.0 || temporal.far_weight_ratio > 1.0) {

@@ -32,7 +32,8 @@ HORIZON_N = 80
 HORIZON_TF_S = 8.0
 
 # Default cost weights (see config/ml_planner.param.yaml for the runtime values).
-# Velocity and steering angle use zero references, so their weights penalize their magnitudes.
+# The C++ wrapper sets the velocity, steering-angle and acceleration references to the model's
+# predictions every solve.
 # Note: the C++ wrapper overwrites W every solve with a position block rotated to the
 # per-stage reference heading (separate longitudinal/lateral weights); the isotropic
 # position weight baked here is only a placeholder.
