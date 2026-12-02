@@ -96,8 +96,8 @@ ContextInputProvider::ContextInputProvider(
     vehicle_info.left_overhang_m + vehicle_info.wheel_tread_m + vehicle_info.right_overhang_m),
   map_options_(map_options)
 {
-  // The model learned ego_shape from the producer's per-vehicle table, not from
-  // this vehicle's vehicle_info; feed what it learned, and say so if they differ.
+  // A derived-v10 / -v12 model learned ego_shape from the producer's former per-vehicle
+  // table, not from this vehicle's vehicle_info; feed what it learned, and say so.
   if (training_ego_shape) {
     RCLCPP_INFO(
       node_.get_logger(),

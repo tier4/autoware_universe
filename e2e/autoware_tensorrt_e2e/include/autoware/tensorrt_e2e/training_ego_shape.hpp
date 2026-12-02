@@ -20,8 +20,10 @@
 namespace autoware::tensorrt_e2e {
 // e2e-data-producer make_derived VEHICLE_DIMENSIONS for the vehicles the
 // derived-v10 and derived-v12 training data was recorded on: jpntaxi (prd_jt) and
-// j6 (x2_dev, 71 % of the training scenes in both). The model learned ego_shape from this table,
-// not from vehicle_info, so it is fed the entry of the vehicle it runs on.
+// j6 (x2_dev, 71 % of the training scenes in both). A model trained on those learned
+// ego_shape from this table, not from vehicle_info, so it is fed the entry of the
+// vehicle it runs on; from derived-v13 on, the data carries vehicle_info's own
+// dimensions (the taxi 4.40 m long), and the table only names the vehicle.
 struct TrainingEgoShape {
   const char *vehicle;
   double wheel_base;
