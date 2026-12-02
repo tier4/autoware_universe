@@ -341,7 +341,8 @@ ComplianceResult TrafficLightComplianceChecker::check_with_filtered_signals(
   auto backward_length = 0.0;
   std::optional<lanelet::BasicPoint2d> stop_point;
   auto last_p = input.trajectory.front();
-  for (const auto & p : input.trajectory) {
+  for (size_t i = 0; i < input.trajectory.size(); ++i) {
+    const auto & p = input.trajectory[i];
     // skip points behind ego
     if (rclcpp::Duration(p.time_from_start).seconds() < 0.0) {
       backward_length += autoware_utils_geometry::calc_distance2d(last_p.pose, p.pose);
@@ -356,9 +357,10 @@ ComplianceResult TrafficLightComplianceChecker::check_with_filtered_signals(
     trajectory.push_back(p);
     trajectory_ls.emplace_back(lanelet_p);
 
+    const auto is_last_point = i == input.trajectory.size() - 1UL;
     // search for a stop point beyond the current ego position
     if (
-      length > forward_stop_point_offset &&
+      (length > forward_stop_point_offset || is_last_point) &&
       p.longitudinal_velocity_mps <= params_.ego_stopped_velocity_threshold) {
       stop_point = trajectory_ls.back();
       break;
