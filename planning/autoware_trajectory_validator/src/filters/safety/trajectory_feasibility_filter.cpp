@@ -262,7 +262,6 @@ void TrajectoryFeasibilityFilter::update_parameters(const validator::Params & pa
 TrajectoryFeasibilityFilter::result_t TrajectoryFeasibilityFilter::is_feasible(
   const CandidateTrajectory & candidate_trajectory, const FilterContext & context)
 {
-  const auto & traj_points = candidate_trajectory.points;
   if (!vehicle_info_ptr_) {
     return tl::make_unexpected("Vehicle info not set");
   }
@@ -274,8 +273,7 @@ TrajectoryFeasibilityFilter::result_t TrajectoryFeasibilityFilter::is_feasible(
   // trajectory on its own.
   std::vector<MetricReport> metrics;
   for (const auto & checker : checkers_) {
-    auto report = (this->*checker)(traj_points, context);
-    metrics.push_back(report);
+    metrics.push_back((this->*checker)(candidate_trajectory, context));
   }
 
   return ValidationResult{std::move(metrics)};
@@ -314,8 +312,9 @@ TrajectoryFeasibilityFilter::update_speed_limit_transition(
 }
 
 MetricReport TrajectoryFeasibilityFilter::check_speed(
-  const TrajectoryPoints & traj_points, const FilterContext &) const
+  const CandidateTrajectory & candidate_trajectory, const FilterContext &) const
 {
+  const auto & traj_points = candidate_trajectory.points;
   const auto [max_observed, is_ok] = is_speed_ok(traj_points, params_.max_speed);
 
   RiskLevel risk_level;
@@ -329,8 +328,9 @@ MetricReport TrajectoryFeasibilityFilter::check_speed(
 }
 
 MetricReport TrajectoryFeasibilityFilter::check_lanelet_speed_limit(
-  const TrajectoryPoints & traj_points, const FilterContext & context) const
+  const CandidateTrajectory & candidate_trajectory, const FilterContext & context) const
 {
+  const auto & traj_points = candidate_trajectory.points;
   const auto [observed_speed, is_ok] = is_lanelet_speed_limit_ok(
     traj_points, context, speed_limit_transition_.speed_limit_tolerance,
     speed_limit_transition_.transition_speed);
@@ -346,8 +346,9 @@ MetricReport TrajectoryFeasibilityFilter::check_lanelet_speed_limit(
 }
 
 MetricReport TrajectoryFeasibilityFilter::check_acceleration(
-  const TrajectoryPoints & traj_points, const FilterContext &) const
+  const CandidateTrajectory & candidate_trajectory, const FilterContext &) const
 {
+  const auto & traj_points = candidate_trajectory.points;
   const auto [max_observed, is_ok] = is_acceleration_ok(traj_points, params_.max_acceleration);
 
   RiskLevel risk_level;
@@ -361,8 +362,9 @@ MetricReport TrajectoryFeasibilityFilter::check_acceleration(
 }
 
 MetricReport TrajectoryFeasibilityFilter::check_deceleration(
-  const TrajectoryPoints & traj_points, const FilterContext &) const
+  const CandidateTrajectory & candidate_trajectory, const FilterContext &) const
 {
+  const auto & traj_points = candidate_trajectory.points;
   const auto [max_observed, is_ok] = is_deceleration_ok(traj_points, params_.max_deceleration);
 
   RiskLevel risk_level;
@@ -376,8 +378,9 @@ MetricReport TrajectoryFeasibilityFilter::check_deceleration(
 }
 
 MetricReport TrajectoryFeasibilityFilter::check_yaw_deviation(
-  const TrajectoryPoints & traj_points, const FilterContext & context) const
+  const CandidateTrajectory & candidate_trajectory, const FilterContext & context) const
 {
+  const auto & traj_points = candidate_trajectory.points;
   const auto [max_observed, is_ok] =
     is_yaw_deviation_ok(traj_points, context, params_.max_yaw_deviation);
   RiskLevel risk_level;
@@ -391,8 +394,9 @@ MetricReport TrajectoryFeasibilityFilter::check_yaw_deviation(
 }
 
 MetricReport TrajectoryFeasibilityFilter::check_velocity_deviation(
-  const TrajectoryPoints & traj_points, const FilterContext & context) const
+  const CandidateTrajectory & candidate_trajectory, const FilterContext & context) const
 {
+  const auto & traj_points = candidate_trajectory.points;
   const auto [max_observed, is_ok] =
     is_velocity_deviation_ok(traj_points, context, params_.max_velocity_deviation);
 
@@ -407,8 +411,9 @@ MetricReport TrajectoryFeasibilityFilter::check_velocity_deviation(
 }
 
 MetricReport TrajectoryFeasibilityFilter::check_lateral_acceleration(
-  const TrajectoryPoints & traj_points, const FilterContext &) const
+  const CandidateTrajectory & candidate_trajectory, const FilterContext &) const
 {
+  const auto & traj_points = candidate_trajectory.points;
   const auto [max_observed, is_ok] =
     is_lateral_acceleration_ok(traj_points, params_.max_lateral_acceleration);
 
@@ -423,8 +428,9 @@ MetricReport TrajectoryFeasibilityFilter::check_lateral_acceleration(
 }
 
 MetricReport TrajectoryFeasibilityFilter::check_distance_deviation(
-  const TrajectoryPoints & traj_points, const FilterContext & context) const
+  const CandidateTrajectory & candidate_trajectory, const FilterContext & context) const
 {
+  const auto & traj_points = candidate_trajectory.points;
   const auto [max_observed, is_ok] =
     is_distance_deviation_ok(traj_points, context, params_.max_distance_deviation);
 
@@ -439,8 +445,9 @@ MetricReport TrajectoryFeasibilityFilter::check_distance_deviation(
 }
 
 MetricReport TrajectoryFeasibilityFilter::check_steering_angle(
-  const TrajectoryPoints & traj_points, const FilterContext &) const
+  const CandidateTrajectory & candidate_trajectory, const FilterContext &) const
 {
+  const auto & traj_points = candidate_trajectory.points;
   const auto [max_observed, is_ok] = is_steering_angle_ok(
     traj_points, *vehicle_info_ptr_, params_.max_steering_angle,
     params_.steering_angle_limit.velocities_kmph,
@@ -457,8 +464,9 @@ MetricReport TrajectoryFeasibilityFilter::check_steering_angle(
 }
 
 MetricReport TrajectoryFeasibilityFilter::check_steering_rate(
-  const TrajectoryPoints & traj_points, const FilterContext &) const
+  const CandidateTrajectory & candidate_trajectory, const FilterContext &) const
 {
+  const auto & traj_points = candidate_trajectory.points;
   const auto [max_observed, is_ok] =
     is_steering_rate_ok(traj_points, *vehicle_info_ptr_, params_.max_steering_rate);
 
@@ -469,6 +477,27 @@ MetricReport TrajectoryFeasibilityFilter::check_steering_rate(
     .validator_category(category())
     .metric_name("steering_rate")
     .metric_value(max_observed)
+    .risk(risk_level);
+}
+
+MetricReport TrajectoryFeasibilityFilter::check_switch_acceleration(
+  const CandidateTrajectory & candidate_trajectory, const FilterContext & context) const
+{
+  const auto name_it = context.generator_names.find(candidate_trajectory.generator_id.uuid);
+  const auto generator_name =
+    name_it == context.generator_names.end() ? std::string{} : name_it->second;
+  const auto [delta_accel, is_ok] = is_switch_acceleration_ok(
+    candidate_trajectory.points, generator_name, context,
+    params_.switch_acceleration.enable, params_.switch_acceleration.max_switch_accel_delta,
+    params_.switch_acceleration.max_switch_decel_delta);
+
+  RiskLevel risk_level;
+  risk_level.level = is_ok ? RiskLevel::SAFE : RiskLevel::HIGH_CAUTION;
+  return autoware_internal_planning_msgs::build<MetricReport>()
+    .validator_name(get_name())
+    .validator_category(category())
+    .metric_name("switch_acceleration")
+    .metric_value(delta_accel)
     .risk(risk_level);
 }
 
@@ -707,6 +736,40 @@ std::pair<double, bool> is_steering_rate_ok(
     }
   }
   return {max_observed, is_ok};
+}
+
+std::pair<double, bool> is_switch_acceleration_ok(
+  const TrajectoryPoints & traj_points, const std::string & generator_name,
+  const FilterContext & context, const bool enable, const double max_switch_accel_delta,
+  const double max_switch_decel_delta)
+{
+  const auto source_name = generator_source_name(generator_name);
+  const auto previous_source = context.previous_selected_generator_name
+                                  ? generator_source_name(*context.previous_selected_generator_name)
+                                  : std::string{};
+  if (
+    !enable || source_name.empty() || !context.previous_selected_generator_name ||
+    source_name == previous_source || !context.acceleration || !context.odometry ||
+    traj_points.empty()) {
+    return {0.0, true};
+  }
+
+  const double ego_acceleration = context.acceleration->accel.accel.linear.x;
+  if (!std::isfinite(ego_acceleration)) {
+    return {0.0, true};
+  }
+
+  const auto interpolated_point = autoware::motion_utils::calcInterpolatedPoint(
+    to_trajectory(traj_points), context.odometry->pose.pose);
+  const double trajectory_acceleration = interpolated_point.acceleration_mps2;
+  if (!std::isfinite(trajectory_acceleration)) {
+    return {0.0, true};
+  }
+
+  const double delta_accel = trajectory_acceleration - ego_acceleration;
+  const bool is_ok =
+    delta_accel <= max_switch_accel_delta && delta_accel >= -max_switch_decel_delta;
+  return {delta_accel, is_ok};
 }
 }  // namespace autoware::trajectory_validator::plugin::safety
 
