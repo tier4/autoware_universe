@@ -455,7 +455,7 @@ trajectory_follower::LongitudinalOutput PidLongitudinalController::run(
   const Motion ctrl_cmd = calcCtrlCmd(control_data);
 
   // create control command
-  const auto cmd_msg = createCtrlCmdMsg(ctrl_cmd, control_data.current_motion.vel);
+  const auto cmd_msg = createCtrlCmdMsg(ctrl_cmd);
   trajectory_follower::LongitudinalOutput output;
   output.control_cmd = cmd_msg;
 
@@ -765,7 +765,7 @@ void PidLongitudinalController::updateControlState(const ControlData & control_d
         const double pred_stop_dist =
           control_data.stop_dist -
           0.5 * (pred_vel_in_target + current_vel) * m_delay_compensation_time;
-        m_smooth_stop.init(pred_vel_in_target, pred_stop_dist);
+        m_smooth_stop.init(pred_vel_in_target, pred_stop_dist, clock_->now());
         return changeControlState(ControlState::STOPPING);
       }
     } else {
@@ -871,6 +871,14 @@ void PidLongitudinalController::updateControlState(const ControlData & control_d
 PidLongitudinalController::Motion PidLongitudinalController::calcCtrlCmd(
   const ControlData & control_data)
 {
+  // store current velocity history
+  const rclcpp::Time current_time = clock_->now();
+  m_vel_hist.emplace_back(current_time, control_data.current_motion.vel);
+  while (!m_vel_hist.empty() &&
+         (current_time - m_vel_hist.front().first).seconds() > m_delay_compensation_time) {
+    m_vel_hist.erase(m_vel_hist.begin());
+  }
+
   const size_t target_idx = control_data.target_idx;
 
   // velocity and acceleration command
@@ -974,20 +982,13 @@ PidLongitudinalController::Motion PidLongitudinalController::calcCtrlCmd(
 
 // Do not use nearest_idx here
 autoware_control_msgs::msg::Longitudinal PidLongitudinalController::createCtrlCmdMsg(
-  const Motion & ctrl_cmd, const double & current_vel)
+  const Motion & ctrl_cmd)
 {
   // publish control command
   autoware_control_msgs::msg::Longitudinal cmd{};
   cmd.stamp = clock_->now();
   cmd.velocity = static_cast<decltype(cmd.velocity)>(ctrl_cmd.vel);
   cmd.acceleration = static_cast<decltype(cmd.acceleration)>(ctrl_cmd.acc);
-
-  // store current velocity history
-  m_vel_hist.push_back({clock_->now(), current_vel});
-  while (m_vel_hist.size() >
-         static_cast<size_t>(m_delay_compensation_time / m_longitudinal_ctrl_period)) {
-    m_vel_hist.erase(m_vel_hist.begin());
-  }
 
   m_prev_ctrl_cmd = ctrl_cmd;
 
