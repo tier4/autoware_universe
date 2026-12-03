@@ -529,6 +529,30 @@
               },
               "required": ["speed_limits_kmph", "tolerances_kmph"],
               "additionalProperties": false
+            },
+            "switch_acceleration": {
+              "type": "object",
+              "properties": {
+                "enable": {
+                  "type": "boolean",
+                  "description": "Enable the cross-source acceleration continuity check. A violation is HIGH_CAUTION and only penalizes ranking.",
+                  "default": true
+                },
+                "max_switch_accel_delta": {
+                  "type": "number",
+                  "description": "Maximum allowed increase of near-ego trajectory acceleration above ego acceleration on a generator change [m/s^2].",
+                  "default": 1.0,
+                  "minimum": 0.0
+                },
+                "max_switch_decel_delta": {
+                  "type": "number",
+                  "description": "Maximum allowed decrease of near-ego trajectory acceleration below ego acceleration on a generator change [m/s^2].",
+                  "default": 0.5,
+                  "minimum": 0.0
+                }
+              },
+              "required": ["enable", "max_switch_accel_delta", "max_switch_decel_delta"],
+              "additionalProperties": false
             }
           },
           "required": [],
