@@ -338,10 +338,8 @@ private:
   /**
    * @brief publish control command
    * @param [in] ctrl_cmd calculated control command to control velocity
-   * @param [in] current_vel current velocity of the vehicle
    */
-  autoware_control_msgs::msg::Longitudinal createCtrlCmdMsg(
-    const Motion & ctrl_cmd, const double & current_vel);
+  autoware_control_msgs::msg::Longitudinal createCtrlCmdMsg(const Motion & ctrl_cmd);
 
   /**
    * @brief publish debug data

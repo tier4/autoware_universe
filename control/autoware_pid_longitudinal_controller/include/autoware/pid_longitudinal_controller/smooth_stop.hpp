@@ -66,12 +66,12 @@ public:
   /**
    * @brief predict time when car stops by fitting some latest observed velocity history
    *        with linear function (v = at + b)
-   * @param [in] vel_hist history of previous ego velocities as (rclcpp::Time, double[m/s]) pairs
-   * @param [in] now current time of the controller's clock, the clock that stamped vel_hist
+   * @param [in] vel_hist history of ego velocities as (rclcpp::Time, double[m/s]) pairs, the latest
+   *             sample being the current one
    * @throw std::runtime_error if parameters have not been set
    */
   std::experimental::optional<double> calcTimeToStop(
-    const std::vector<std::pair<rclcpp::Time, double>> & vel_hist, const rclcpp::Time & now) const;
+    const std::vector<std::pair<rclcpp::Time, double>> & vel_hist) const;
 
   /**
    * @brief calculate accel command while stopping
@@ -82,15 +82,15 @@ public:
    * @param [in] stop_dist distance left to travel before stopping [m]
    * @param [in] current_vel current velocity of ego [m/s]
    * @param [in] current_acc current acceleration of ego [m/s²]
-   * @param [in] vel_hist history of previous ego velocities as (rclcpp::Time, double[m/s]) pairs
+   * @param [in] vel_hist history of ego velocities as (rclcpp::Time, double[m/s]) pairs, the latest
+   *             sample being the current one, whose time is the current time
    * @param [in] delay_time assumed time delay when the stop command will actually be executed
-   * @param [in] now current time of the controller's clock, the clock that stamped vel_hist
-   * @throw std::runtime_error if parameters have not been set
+   * @throw std::runtime_error if parameters have not been set or vel_hist is empty
    */
   double calculate(
     const double stop_dist, const double current_vel, const double current_acc,
     const std::vector<std::pair<rclcpp::Time, double>> & vel_hist, const double delay_time,
-    const rclcpp::Time & now, DebugValues & debug_values);
+    DebugValues & debug_values);
 
 private:
   struct Params

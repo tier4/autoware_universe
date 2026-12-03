@@ -62,7 +62,7 @@ void SmoothStop::setParams(
 }
 
 std::experimental::optional<double> SmoothStop::calcTimeToStop(
-  const std::vector<std::pair<rclcpp::Time, double>> & vel_hist, const rclcpp::Time & now) const
+  const std::vector<std::pair<rclcpp::Time, double>> & vel_hist) const
 {
   if (!m_is_set_params) {
     throw std::runtime_error("Trying to calculate uninitialized SmoothStop");
@@ -75,7 +75,7 @@ std::experimental::optional<double> SmoothStop::calcTimeToStop(
   }
 
   // calculate some variables for fitting
-  const rclcpp::Time & current_ros_time = now;
+  const rclcpp::Time & current_ros_time = vel_hist.back().first;
   double mean_t = 0.0;
   double mean_v = 0.0;
   double sum_tv = 0.0;
@@ -118,14 +118,18 @@ std::experimental::optional<double> SmoothStop::calcTimeToStop(
 double SmoothStop::calculate(
   const double stop_dist, const double current_vel, const double current_acc,
   const std::vector<std::pair<rclcpp::Time, double>> & vel_hist, const double delay_time,
-  const rclcpp::Time & now, DebugValues & debug_values)
+  DebugValues & debug_values)
 {
   if (!m_is_set_params) {
     throw std::runtime_error("Trying to calculate uninitialized SmoothStop");
   }
+  if (vel_hist.empty()) {
+    throw std::runtime_error("SmoothStop needs the current velocity sample in vel_hist");
+  }
+  const rclcpp::Time & now = vel_hist.back().first;
 
   // predict time to stop
-  const auto time_to_stop = calcTimeToStop(vel_hist, now);
+  const auto time_to_stop = calcTimeToStop(vel_hist);
 
   // calculate some flags
   const bool is_fast_vel = std::abs(current_vel) > m_params.min_fast_vel;
