@@ -137,4 +137,21 @@ TEST(TestSmoothStop, calculate_stopping_acceleration)
     EXPECT_GT(accel, min_strong_acc);
     EXPECT_LT(accel, max_strong_acc);
   }
+
+  // below max_fast_vel the velocity history decides: weak acc when its fit predicts a stop within
+  // weak_stop_time + delay, strong acc otherwise
+  vel_in_target = 1.0;
+  current_vel = 0.3;
+  ss.init(vel_in_target, stop_dist, now);
+  velocity_history = {{now - std::chrono::milliseconds(100), 0.4}, {now, current_vel}};
+  accel =
+    ss.calculate(stop_dist, current_vel, current_acc, velocity_history, delay_time, debug_values);
+  EXPECT_EQ(accel, weak_acc);
+  EXPECT_EQ(debug_values.getValue(DebugValues::TYPE::SMOOTH_STOP_MODE), 1);
+
+  velocity_history = {{now - std::chrono::milliseconds(100), 0.31}, {now, current_vel}};
+  accel =
+    ss.calculate(stop_dist, current_vel, current_acc, velocity_history, delay_time, debug_values);
+  EXPECT_EQ(accel, max_strong_acc);
+  EXPECT_EQ(debug_values.getValue(DebugValues::TYPE::SMOOTH_STOP_MODE), 0);
 }
