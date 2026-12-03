@@ -24,7 +24,10 @@
 
 #include <lanelet2_core/LaneletMap.h>
 
+#include <cstdint>
 #include <memory>
+#include <optional>
+#include <string>
 
 namespace autoware::trajectory_validator
 {
@@ -40,7 +43,24 @@ struct ValidatorContext
   autoware_perception_msgs::msg::TrafficLightGroupArray::ConstSharedPtr traffic_light_signals;
   autoware_planning_msgs::msg::LaneletRoute::ConstSharedPtr route;
   sensor_msgs::msg::PointCloud2::ConstSharedPtr segmented_pointcloud;
+  // Generator name prefix of the trajectory published on the previous cycle. Unset until the first
+  std::optional<std::string> previous_selected_generator_name;
 };
+
+/**
+ * @brief Source identity used for switch checks: the generator name up to the first '_'.
+ *
+ * `SafetyPlanner_Normal` and `SafetyPlanner_Cautious` both become `SafetyPlanner`. A name with no
+ * '_' is returned unchanged.
+ */
+inline std::string generator_source_name(const std::string & generator_name)
+{
+  const auto separator = generator_name.find('_');
+  if (separator == std::string::npos) {
+    return generator_name;
+  }
+  return generator_name.substr(0, separator);
+}
 
 using FilterContext = ValidatorContext;
 }  // namespace autoware::trajectory_validator
