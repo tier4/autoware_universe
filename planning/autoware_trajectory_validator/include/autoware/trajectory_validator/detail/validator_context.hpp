@@ -15,6 +15,8 @@
 #ifndef AUTOWARE__TRAJECTORY_VALIDATOR__DETAIL__VALIDATOR_CONTEXT_HPP_
 #define AUTOWARE__TRAJECTORY_VALIDATOR__DETAIL__VALIDATOR_CONTEXT_HPP_
 
+#include "autoware/trajectory_validator/detail/uuid_hash.hpp"
+
 #include <autoware_perception_msgs/msg/predicted_objects.hpp>
 #include <autoware_perception_msgs/msg/traffic_light_group_array.hpp>
 #include <autoware_planning_msgs/msg/lanelet_route.hpp>
@@ -24,10 +26,12 @@
 
 #include <lanelet2_core/LaneletMap.h>
 
+#include <array>
 #include <cstdint>
 #include <memory>
 #include <optional>
 #include <string>
+#include <unordered_map>
 
 namespace autoware::trajectory_validator
 {
@@ -45,6 +49,9 @@ struct ValidatorContext
   sensor_msgs::msg::PointCloud2::ConstSharedPtr segmented_pointcloud;
   // Generator name prefix of the trajectory published on the previous cycle. Unset until the first
   std::optional<std::string> previous_selected_generator_name;
+  // Generator id to name for this validation cycle. Filled once from
+  // generator_info.
+  std::unordered_map<std::array<uint8_t, 16>, std::string, UuidHash> generator_names;
 };
 
 /**
