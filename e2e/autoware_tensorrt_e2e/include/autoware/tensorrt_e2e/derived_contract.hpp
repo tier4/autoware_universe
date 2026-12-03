@@ -35,8 +35,15 @@ namespace autoware::tensorrt_e2e
  * 0.1 s grid (context.use_time_interpolation); 12 added each lanes / route row's lanelet ID,
  * which no model reads. Built from v10 and from v12, the same training rows give every
  * model input bit-identical except the ego history, within 3.2 mm.
+ *
+ * derived-v13 (the producer's T4Scene recordings) takes the two definitions from where this
+ * node takes them: heading is the body x axis's direction, atan2(R10, R00) (tf2::getYaw),
+ * and ego_shape is the vehicle's vehicle_info.param.yaml (wheel base; front overhang + wheel
+ * base + rear overhang; left overhang + wheel tread + right overhang). So a derived-v13 model
+ * is fed this vehicle's vehicle_info, not the training table (ego_shape_from_training_table).
  */
-inline constexpr std::array<std::string_view, 2> DERIVED_CONTRACTS{"derived-v10", "derived-v12"};
+inline constexpr std::array<std::string_view, 3> DERIVED_CONTRACTS{
+  "derived-v10", "derived-v12", "derived-v13"};
 
 inline bool feeds_derived_contract(std::string_view contract)
 {
@@ -48,7 +55,17 @@ inline bool feeds_derived_contract(std::string_view contract)
   return false;
 }
 
-//! The conventions as a message lists them: 'derived-v10', 'derived-v12'.
+/**
+ * @brief Whether a model of ``contract`` learned ego_shape from the producer's former
+ * per-vehicle table (TRAINING_EGO_SHAPES; the taxi 4.34 m long) rather than from
+ * vehicle_info: derived-v10 and derived-v12 did.
+ */
+inline bool ego_shape_from_training_table(std::string_view contract)
+{
+  return contract == "derived-v10" || contract == "derived-v12";
+}
+
+//! The conventions as a message lists them: 'derived-v10', 'derived-v12', 'derived-v13'.
 inline std::string derived_contracts_text()
 {
   std::string text;

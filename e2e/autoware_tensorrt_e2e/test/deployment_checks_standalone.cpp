@@ -47,9 +47,14 @@ int main(int argc, char **argv) {
   }
   // The derived conventions this node feeds; a package stating any other is refused.
   check(feeds_derived_contract("derived-v10") && feeds_derived_contract("derived-v12"));
-  for (const char *other : {"derived-v9", "derived-v11", "derived-v13", "", "derived-v12 "})
+  check(feeds_derived_contract("derived-v13"));
+  for (const char * other : {"derived-v9", "derived-v11", "derived-v14", "", "derived-v13 "})
     check(!feeds_derived_contract(other));
-  check(derived_contracts_text() == "'derived-v10', 'derived-v12'");
+  check(derived_contracts_text() == "'derived-v10', 'derived-v12', 'derived-v13'");
+  // The former table only for the data that carried it; derived-v13 is fed vehicle_info.
+  check(ego_shape_from_training_table("derived-v10"));
+  check(ego_shape_from_training_table("derived-v12"));
+  check(!ego_shape_from_training_table("derived-v13"));
   const auto file = root / "graph.onnx";
   std::ofstream(file) << "original graph";
   const auto digest = file_sha256(file);

@@ -394,11 +394,19 @@ void TensorrtE2eNode::create_providers()
     std::optional<ContextInputProvider::EgoShape> training_ego_shape;
     if (feeds_derived_contract(derived_contract_)) {
       map_options = dp::MapConversionOptions::oneplanner_derived_v10();
-      // The producer's table entry for this vehicle, not its vehicle_info.
+      // The vehicle the model trained on; one it never saw is refused here.
       const auto & shape = training_ego_shape_for(vehicle_info_.wheel_base_m);
-      RCLCPP_INFO(get_logger(), "ego_shape: training table entry '%s'", shape.vehicle);
-      training_ego_shape =
-        ContextInputProvider::EgoShape{shape.wheel_base, shape.length, shape.width};
+      if (ego_shape_from_training_table(derived_contract_)) {
+        // The producer's former table entry for this vehicle, not its vehicle_info.
+        RCLCPP_INFO(get_logger(), "ego_shape: training table entry '%s'", shape.vehicle);
+        training_ego_shape =
+          ContextInputProvider::EgoShape{shape.wheel_base, shape.length, shape.width};
+      } else {
+        // The training data carries vehicle_info's dimensions, as this vehicle's are.
+        RCLCPP_INFO(
+          get_logger(), "ego_shape: vehicle_info ('%s', %s)", shape.vehicle,
+          derived_contract_.c_str());
+      }
     }
     auto context_provider = std::make_unique<ContextInputProvider>(
       *this, vehicle_info_, map_options, training_ego_shape);
