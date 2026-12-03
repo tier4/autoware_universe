@@ -38,6 +38,7 @@
 #include <sensor_msgs/msg/point_cloud2.hpp>
 
 #include <memory>
+#include <optional>
 #include <string>
 
 namespace autoware::trajectory_selector
@@ -178,6 +179,9 @@ private:
   // Parameter interfaces
   selector::ParamListener selector_params_listener_{get_node_parameters_interface()};
   selector::Params selector_params_;
+
+  // Generator name prefix published on the previous successful cycle
+  std::optional<std::string> previous_selected_generator_name_;
 };
 
 }  // namespace autoware::trajectory_selector

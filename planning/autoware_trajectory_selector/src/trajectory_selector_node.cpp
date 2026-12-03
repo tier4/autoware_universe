@@ -153,6 +153,7 @@ TrajectorySelectorNode::take_validator_data()
   context.segmented_pointcloud = sub_segmented_pointcloud_.take_data();
 
   context.lanelet_map = lanelet_map_ptr_;
+  context.previous_selected_generator_name = previous_selected_generator_name_;
   if (!context.lanelet_map) {
     return tl::make_unexpected("Lanelet map is not available");
   }
@@ -278,6 +279,13 @@ void TrajectorySelectorNode::process_trajectories()
   auto turn_indicators = adapted_trajectory->turn_indicators;
   turn_indicators.stamp = now();
   pub_turn_indicators_->publish(turn_indicators);
+
+  // An empty name or the adapter's missing-generator fallback must not become the previous
+  // source, or every later candidate would look like a cross-source switch.
+  const auto & selected_name = adapted_trajectory->best_generator_name;
+  if (!selected_name.empty() && selected_name != trajectory_adapter::missing_generator_name) {
+    previous_selected_generator_name_ = trajectory_validator::generator_source_name(selected_name);
+  }
 }
 
 void TrajectorySelectorNode::update_parameters()

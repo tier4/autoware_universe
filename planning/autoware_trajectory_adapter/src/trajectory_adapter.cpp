@@ -33,7 +33,7 @@ std::string get_generator_name(
     scored_trajectories.generator_info.begin(), scored_trajectories.generator_info.end(),
     [&uuid](const auto & info) { return info.generator_id == uuid; });
   return generator_itr == scored_trajectories.generator_info.end()
-           ? "NOT FOUND"
+           ? missing_generator_name
            : generator_itr->generator_name.data;
 }
 
