@@ -105,7 +105,8 @@ tl::expected<LaneChain, std::string> build_lane_chain(const lanelet::ConstLanele
   if (!shape) {
     return tl::make_unexpected("cannot combine an empty lanelet list");
   }
-  return LaneChain{lanelets, *shape};
+  // Red stub: the green step fills the polygon.
+  return LaneChain{lanelets, *shape, {}};
 }
 
 size_t find_window_end(const TrajectoryData & trajectory, const RoadFollowingParams & params)

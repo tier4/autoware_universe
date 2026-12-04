@@ -333,11 +333,20 @@ XyPoints to_xy(const lanelet::ConstLineString2d & line)
   return points;
 }
 
+XyPoints to_xy(const lanelet::BasicPolygon2d & polygon)
+{
+  XyPoints points;
+  for (const auto & point : polygon) {
+    points.emplace_back(point.x(), point.y());
+  }
+  return points;
+}
+
 TEST(BuildLaneChain, LaneShiftCenterlineFollowsLane2)
 {
-  // follows_chain reads only the centerline of the chain shape, for the lateral and heading
-  // tests. Through both wedges, the centerline follows lanelet 2, not lanelet 3 or 7. Lanelet2
-  // gives each lanelet centerline a midpoint, so the chain centerline has 7 points.
+  // follows_chain reads the centerline of the chain shape for the lateral and heading tests.
+  // Through both wedges, the centerline follows lanelet 2, not lanelet 3 or 7. Lanelet2 gives each
+  // lanelet centerline a midpoint, so the chain centerline has 7 points.
   const auto test_map = make_lane_shift_map();
   const auto & layer = test_map.map().laneletLayer;
   const lanelet::ConstLanelets lanelets{layer.get(1), layer.get(2), layer.get(4)};
@@ -351,6 +360,32 @@ TEST(BuildLaneChain, LaneShiftCenterlineFollowsLane2)
     to_xy(result->shape.centerline2d()),
     (XyPoints{
       {0.0, 0.0}, {10.0, 0.0}, {20.0, 0.0}, {25.0, y4 / 2.0}, {30.0, y4}, {40.0, y4}, {50.0, y4}}));
+}
+
+TEST(BuildLaneChain, PolygonGoesLeftThenRightBack)
+{
+  // follows_chain tests each footprint against the chain polygon. The polygon is the left bounds
+  // in driving order, then the right bounds back to the start. A joint point of two lanelets is
+  // in the polygon once.
+  const auto test_map = make_lane_shift_map();
+  const auto & layer = test_map.map().laneletLayer;
+  const lanelet::ConstLanelets lanelets{layer.get(1), layer.get(2), layer.get(4)};
+
+  const auto result = road_following::build_lane_chain(lanelets);
+
+  ASSERT_TRUE(result.has_value()) << result.error();
+  constexpr double y4 = -2.0 * k_half_width;
+  EXPECT_EQ(
+    to_xy(result->polygon),
+    (XyPoints{
+      {0.0, k_half_width},
+      {20.0, k_half_width},
+      {30.0, y4 + k_half_width},
+      {50.0, y4 + k_half_width},
+      {50.0, y4 - k_half_width},
+      {30.0, y4 - k_half_width},
+      {20.0, -k_half_width},
+      {0.0, -k_half_width}}));
 }
 
 TEST(BuildLaneChain, EmptyListGivesError)
