@@ -514,10 +514,7 @@ DracEvaluation assess_drac_object_prioritized_object_earlier(
 
 DracArtifact assess_map_based(
   const trajectory::EgoTrajectoryCache & ego_trajectory_cache,
-  const trajectory::ObjectTrajectoryCache & object_trajectory_cache,
-  // The road following result replaced the blinker test. The next step removes this argument.
-  [[maybe_unused]] const autoware_vehicle_msgs::msg::TurnIndicatorsCommand & ego_turn_indicator,
-  const bool is_road_following,
+  const trajectory::ObjectTrajectoryCache & object_trajectory_cache, const bool is_road_following,
   const autoware_perception_msgs::msg::PredictedObject & object, const StopTrackers & stop_trackers,
   const DracParams & drac_params, const GlobalParams & global_params,
   const lanelet::LaneletMap & lanelet_map)
@@ -608,9 +605,8 @@ DracArtifact assess_map_based(
 
 DracArtifact assess(
   const trajectory::EgoTrajectoryCache & ego_trajectory_cache,
-  const trajectory::ObjectTrajectoryCache & object_trajectory_cache,
-  const autoware_vehicle_msgs::msg::TurnIndicatorsCommand & ego_turn_indicator,
-  const bool is_road_following, const nav_msgs::msg::Odometry & odometry,
+  const trajectory::ObjectTrajectoryCache & object_trajectory_cache, const bool is_road_following,
+  const nav_msgs::msg::Odometry & odometry,
   const autoware_perception_msgs::msg::PredictedObjects & predicted_objects,
   const lanelet::LaneletMap & lanelet_map, StopTrackers & stop_trackers,
   const DracParamMap & drac_param_map, const GlobalParams & global_params)
@@ -634,8 +630,8 @@ DracArtifact assess(
 
     if (drac_params.map_based.enable_assessment) {
       drac_artifact.merge(assess_map_based(
-        ego_trajectory_cache, object_trajectory_cache, ego_turn_indicator, is_road_following,
-        predicted_object, stop_trackers, drac_params, global_params, lanelet_map));
+        ego_trajectory_cache, object_trajectory_cache, is_road_following, predicted_object,
+        stop_trackers, drac_params, global_params, lanelet_map));
     }
   }
   return drac_artifact;

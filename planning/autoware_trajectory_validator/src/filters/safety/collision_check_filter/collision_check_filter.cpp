@@ -146,9 +146,9 @@ CollisionCheckFilter::result_t CollisionCheckFilter::is_feasible(
   // Red stub for step 8.1. Step 8.4 passes the result of the road following checker.
   const bool is_road_following = true;
   const auto drac_artifact = collision_timing_assessment::assess(
-    ego_trajectory_cache, object_trajectory_cache_, candidate_trajectory.turn_indicators_command,
-    is_road_following, *context.odometry, *context.predicted_objects, *context.lanelet_map, stop_tracker_,
-    drac_param_map_, global_params_);
+    ego_trajectory_cache, object_trajectory_cache_, is_road_following, *context.odometry,
+    *context.predicted_objects, *context.lanelet_map, stop_tracker_, drac_param_map_,
+    global_params_);
   const auto rss_artifact = rss_deceleration::assess(ego_trajectory_cache, context, rss_param_map_);
 
   auto planning_factors = reporter::process_collision_artifacts(
