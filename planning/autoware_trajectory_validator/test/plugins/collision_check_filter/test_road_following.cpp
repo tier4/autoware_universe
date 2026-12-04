@@ -671,9 +671,10 @@ TEST(RoadFollowingChecker, ListErrorIsPassedOn)
   EXPECT_EQ(result.error(), "route lanelet 99 is not in the map");
 }
 
-TEST(RoadFollowingChecker, TurnOnlyRouteGivesNoChainError)
+TEST(RoadFollowingChecker, TurnOnlyRouteGivesNoChain)
 {
-  // A turn lanelet is in no list, so a route of turn lanelets only gives no chain.
+  // A turn lanelet is in no list, so a route of turn lanelets only gives no chain. This route is
+  // valid, so it is not an error. With no chain, no chain can pass, so the result is false.
   TestMap test_map;
   test_map.add_lanelet(
     1, {{0.0, k_half_width}, {10.0, k_half_width}}, {{0.0, -k_half_width}, {10.0, -k_half_width}},
@@ -682,8 +683,10 @@ TEST(RoadFollowingChecker, TurnOnlyRouteGivesNoChainError)
   const auto result = road_following::RoadFollowingChecker::create(
     make_route_ptr({{1}}), test_map.map_ptr(), test_map.routing_graph());
 
-  ASSERT_FALSE(result.has_value());
-  EXPECT_EQ(result.error(), "the route gives no chain");
+  ASSERT_TRUE(result.has_value()) << result.error();
+  EXPECT_TRUE(result->chains().empty());
+  EXPECT_FALSE(result->is_road_following(
+    make_ego_trajectory({make_pose(5.0, 0.0, 0.0)}), RoadFollowingParams{}));
 }
 
 TEST(RoadFollowingChecker, LaneShiftRouteGivesTwoChains)
