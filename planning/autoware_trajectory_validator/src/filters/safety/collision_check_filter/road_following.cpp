@@ -105,8 +105,7 @@ tl::expected<LaneChain, std::string> build_lane_chain(const lanelet::ConstLanele
   if (!shape) {
     return tl::make_unexpected("cannot combine an empty lanelet list");
   }
-  // Red stub: the green step fills the polygon.
-  return LaneChain{lanelets, *shape, {}};
+  return LaneChain{lanelets, *shape};
 }
 
 size_t find_window_end(const TrajectoryData & trajectory, const RoadFollowingParams & params)
@@ -134,9 +133,9 @@ bool follows_chain(
 
   // The window is the samples [0, window_end). IndexRange of TrajectoryData is inclusive.
   const size_t last = std::min(window_end, trajectory.size()) - 1U;
-  // The left bounds in driving order, then the right bounds in reverse: a clockwise open ring, as
-  // Lanelet2 registers BasicPolygon2d for Boost.Geometry.
-  const auto chain_polygon = chain.shape.polygon2d().basicPolygon();
+  // The left bounds in driving order, then the right bounds in reverse. Lanelet2 registers
+  // CompoundPolygon2d for Boost.Geometry as a clockwise open ring, so within reads it as it is.
+  const auto chain_polygon = chain.shape.polygon2d();
   for (size_t i = 0; i <= last; ++i) {
     // The footprint must be inside the chain polygon, as in the rear collision checker of the
     // planning validator, which tests a line against a combined lanelet polygon.

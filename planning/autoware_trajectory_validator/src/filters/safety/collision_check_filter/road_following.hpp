@@ -24,7 +24,6 @@
 
 #include <lanelet2_core/LaneletMap.h>
 #include <lanelet2_core/primitives/Lanelet.h>
-#include <lanelet2_core/primitives/Polygon.h>
 #include <lanelet2_routing/Forward.h>
 
 #include <cstddef>
@@ -44,7 +43,6 @@ struct LaneChain
 {
   lanelet::ConstLanelets lanelets;  // joined by next only, in driving order
   lanelet::ConstLanelet shape;      // combine_lanelets_shape(lanelets)
-  lanelet::BasicPolygon2d polygon;  // left bounds in driving order, then right bounds back
 };
 
 /**

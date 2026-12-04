@@ -333,7 +333,7 @@ XyPoints to_xy(const lanelet::ConstLineString2d & line)
   return points;
 }
 
-XyPoints to_xy(const lanelet::BasicPolygon2d & polygon)
+XyPoints to_xy(const lanelet::CompoundPolygon2d & polygon)
 {
   XyPoints points;
   for (const auto & point : polygon) {
@@ -364,9 +364,9 @@ TEST(BuildLaneChain, LaneShiftCenterlineFollowsLane2)
 
 TEST(BuildLaneChain, PolygonGoesLeftThenRightBack)
 {
-  // follows_chain tests each footprint against the chain polygon. The polygon is the left bounds
-  // in driving order, then the right bounds back to the start. A joint point of two lanelets is
-  // in the polygon once.
+  // follows_chain tests each footprint against the polygon of the chain shape. The polygon is the
+  // left bounds in driving order, then the right bounds back to the start. A joint point of two
+  // lanelets is in the polygon once.
   const auto test_map = make_lane_shift_map();
   const auto & layer = test_map.map().laneletLayer;
   const lanelet::ConstLanelets lanelets{layer.get(1), layer.get(2), layer.get(4)};
@@ -376,7 +376,7 @@ TEST(BuildLaneChain, PolygonGoesLeftThenRightBack)
   ASSERT_TRUE(result.has_value()) << result.error();
   constexpr double y4 = -2.0 * k_half_width;
   EXPECT_EQ(
-    to_xy(result->polygon),
+    to_xy(result->shape.polygon2d()),
     (XyPoints{
       {0.0, k_half_width},
       {20.0, k_half_width},
