@@ -249,15 +249,10 @@ TEST(CollisionTimingAssessmentTest, ConstantCurvatureUsesObjectEarlierJudgementB
   params.constant_curvature.object_earlier.enable_assessment = false;
   params.map_based.enable_assessment = false;
 
-  EXPECT_THROW(
-    assess_stationary_collision(
-      params, true),
-    std::invalid_argument);
+  EXPECT_THROW(assess_stationary_collision(params, true), std::invalid_argument);
 
   params.pet_margin.object_earlier_judgement_bias = 0.0;
-  const auto artifact =
-    assess_stationary_collision(
-      params, true);
+  const auto artifact = assess_stationary_collision(params, true);
   EXPECT_TRUE(artifact.evaluations.empty());
 }
 
@@ -270,15 +265,10 @@ TEST(CollisionTimingAssessmentTest, EgoPrioritizedMapBasedUsesObjectEarlierJudge
   params.map_based.ego_prioritized_ego_earlier.enable_assessment = true;
   params.map_based.ego_prioritized_object_earlier.enable_assessment = false;
 
-  EXPECT_THROW(
-    assess_stationary_collision(
-      params, true),
-    std::invalid_argument);
+  EXPECT_THROW(assess_stationary_collision(params, true), std::invalid_argument);
 
   params.pet_margin.object_earlier_judgement_bias = 0.0;
-  const auto artifact =
-    assess_stationary_collision(
-      params, true);
+  const auto artifact = assess_stationary_collision(params, true);
   EXPECT_TRUE(artifact.evaluations.empty());
 }
 
@@ -291,13 +281,11 @@ TEST(CollisionTimingAssessmentTest, ObjectPrioritizedMapBasedUsesObjectEarlierJu
   params.map_based.object_prioritized_ego_earlier.enable_assessment = false;
   params.map_based.object_prioritized_object_earlier.enable_assessment = true;
 
-  const auto ego_earlier_artifact = assess_stationary_collision(
-    params, false);
+  const auto ego_earlier_artifact = assess_stationary_collision(params, false);
   EXPECT_TRUE(ego_earlier_artifact.evaluations.empty());
 
   params.pet_margin.object_earlier_judgement_bias = 0.0;
-  const auto object_earlier_artifact = assess_stationary_collision(
-    params, false);
+  const auto object_earlier_artifact = assess_stationary_collision(params, false);
   ASSERT_EQ(object_earlier_artifact.evaluations.size(), 1U);
   EXPECT_EQ(
     object_earlier_artifact.evaluations.front().method,
@@ -317,8 +305,7 @@ TEST(CollisionTimingAssessmentTest, NoRoadFollowingPrioritizesObject)
   params.map_based.ego_prioritized_object_earlier.enable_assessment = false;
   params.map_based.object_prioritized_object_earlier.enable_assessment = true;
 
-  const auto artifact = assess_stationary_collision(
-    params, false);
+  const auto artifact = assess_stationary_collision(params, false);
 
   ASSERT_EQ(artifact.evaluations.size(), 1U);
   EXPECT_EQ(artifact.evaluations.front().method, "map_based, object prioritized, object earlier");
@@ -335,10 +322,7 @@ TEST(CollisionTimingAssessmentTest, RoadFollowingPrioritizesEgo)
   params.map_based.ego_prioritized_object_earlier.enable_assessment = true;
   params.map_based.object_prioritized_object_earlier.enable_assessment = true;
 
-  EXPECT_THROW(
-    assess_stationary_collision(
-      params, true),
-    std::invalid_argument);
+  EXPECT_THROW(assess_stationary_collision(params, true), std::invalid_argument);
 }
 
 TEST(CollisionTimingAssessmentTest, PrefersObjectEarlierForMultipleCollisionEvents)
