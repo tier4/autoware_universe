@@ -95,8 +95,8 @@ class RoadFollowingChecker
 public:
   /**
    * @brief Build the chains once for one route and one map.
-   * @return The checker, or the reason when an input is null, a step of the chain build fails, or
-   * the route gives no chain.
+   * @return The checker, or the reason when an input is null or a step of the chain build fails. A
+   * route of turn lanelets only gives a checker with no chain.
    */
   [[nodiscard]] static tl::expected<RoadFollowingChecker, std::string> create(
     const LaneletRoute::ConstSharedPtr & route,

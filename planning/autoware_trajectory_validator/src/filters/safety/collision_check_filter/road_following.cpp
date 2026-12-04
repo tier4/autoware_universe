@@ -197,9 +197,7 @@ tl::expected<RoadFollowingChecker, std::string> RoadFollowingChecker::create(
     }
     chains.push_back(std::move(*chain));
   }
-  if (chains.empty()) {
-    return tl::make_unexpected("the route gives no chain");
-  }
+  // A route of turn lanelets only gives no chain. Then no chain can pass, so the result is false.
   return RoadFollowingChecker(std::move(chains));
 }
 
