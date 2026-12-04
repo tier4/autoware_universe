@@ -375,17 +375,11 @@ TEST(BuildLaneChain, PolygonGoesLeftThenRightBack)
 
   ASSERT_TRUE(result.has_value()) << result.error();
   constexpr double y4 = -2.0 * k_half_width;
-  EXPECT_EQ(
-    to_xy(result->shape.polygon2d()),
-    (XyPoints{
-      {0.0, k_half_width},
-      {20.0, k_half_width},
-      {30.0, y4 + k_half_width},
-      {50.0, y4 + k_half_width},
-      {50.0, y4 - k_half_width},
-      {30.0, y4 - k_half_width},
-      {20.0, -k_half_width},
-      {0.0, -k_half_width}}));
+  const XyPoints expected{{0.0, k_half_width},       {20.0, k_half_width},
+                          {30.0, y4 + k_half_width}, {50.0, y4 + k_half_width},
+                          {50.0, y4 - k_half_width}, {30.0, y4 - k_half_width},
+                          {20.0, -k_half_width},     {0.0, -k_half_width}};
+  EXPECT_EQ(to_xy(result->shape.polygon2d()), expected);
 }
 
 TEST(BuildLaneChain, EmptyListGivesError)
