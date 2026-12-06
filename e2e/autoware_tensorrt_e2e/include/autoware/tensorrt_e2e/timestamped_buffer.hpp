@@ -67,6 +67,32 @@ public:
     return !samples.empty() && samples.back().stamp_ns >= target_ns;
   }
 
+  // T4Scene's rule for a value at `target_ns`: a sample on it is used; a sample on each side,
+  // both within `max_delta_ns`, is blended (`blend(lo, hi, alpha)`); with no later sample the
+  // previous one is held within `max_delta_ns`; otherwise there is none.
+  template <class Blend>
+  std::optional<T> interpolate_or_hold(int64_t target_ns, int64_t max_delta_ns,
+                                       Blend blend) const {
+    const auto after = std::lower_bound(samples.begin(), samples.end(), target_ns,
+                                        [](const Sample &sample, int64_t stamp) {
+                                          return sample.stamp_ns < stamp;
+                                        });
+    if (after != samples.end() && after->stamp_ns == target_ns)
+      return after->value;
+    if (after == samples.begin())
+      return std::nullopt;
+    const auto &lo = *std::prev(after);
+    if (target_ns - lo.stamp_ns > max_delta_ns)
+      return std::nullopt;
+    if (after == samples.end())
+      return lo.value;
+    if (after->stamp_ns - target_ns > max_delta_ns)
+      return std::nullopt;
+    return blend(lo.value, after->value,
+                 static_cast<double>(target_ns - lo.stamp_ns) /
+                     static_cast<double>(after->stamp_ns - lo.stamp_ns));
+  }
+
   const T *at_or_before(int64_t target_ns, int64_t max_age_ns) const {
     const auto after =
         std::upper_bound(samples.begin(), samples.end(), target_ns,

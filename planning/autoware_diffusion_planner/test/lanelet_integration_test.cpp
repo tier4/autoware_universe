@@ -24,6 +24,7 @@
 
 #include <gtest/gtest.h>
 #include <lanelet2_core/LaneletMap.h>
+#include <lanelet2_core/primitives/Lanelet.h>
 #include <lanelet2_routing/RoutingGraph.h>
 #include <lanelet2_traffic_rules/TrafficRulesFactory.h>
 
@@ -278,6 +279,74 @@ TEST_F(LaneletIntegrationTest, CheckReasonableCoordinateRanges)
         << "Right boundary Y out of bounds at point " << i << " of segment " << segment.id;
     }
   }
+}
+
+namespace
+{
+// One lanelet of 10 m, `offset` m north of the origin, with the given attributes.
+lanelet::Lanelet make_lanelet(
+  const lanelet::Id id, const double offset, const std::string & subtype,
+  const std::string & participant_vehicle)
+{
+  lanelet::Id point_id = id * 10;
+  lanelet::Id line_id = 1000 + id * 10;
+  const auto line = [&](const double y) {
+    return lanelet::LineString3d(
+      line_id++,
+      {lanelet::Point3d(point_id++, 0.0, offset + y, 0.0),
+       lanelet::Point3d(point_id++, 10.0, offset + y, 0.0)});
+  };
+  lanelet::Lanelet lanelet(id, line(0.0), line(3.0));
+  lanelet.setAttribute("subtype", subtype);
+  if (!participant_vehicle.empty()) {
+    lanelet.setAttribute("participant:vehicle", participant_vehicle);
+  }
+  lanelet.setAttribute("speed_limit", "36");
+  return lanelet;
+}
+}  // namespace
+
+TEST(MapConversionLaneSet, SceneV1KeepsVehicleLanesOnly)
+{
+  using autoware::diffusion_planner::MapConversionOptions;
+  auto map = std::make_shared<lanelet::LaneletMap>();
+  map->add(make_lanelet(1, 0.0, "road", ""));
+  map->add(make_lanelet(2, 10.0, "bicycle_lane", ""));
+  map->add(make_lanelet(3, 20.0, "road", "no"));
+  map->add(make_lanelet(4, 30.0, "road_shoulder", "yes"));
+  map->add(make_lanelet(5, 40.0, "highway", ""));
+  const auto ids = [&](const MapConversionOptions & options) {
+    std::vector<int64_t> found;
+    for (const auto & lane :
+         convert_to_internal_lanelet_map(lanelet::LaneletMapConstPtr(map), options).lane_segments) {
+      found.push_back(lane.id);
+    }
+    std::sort(found.begin(), found.end());
+    return found;
+  };
+  EXPECT_EQ(
+    ids(MapConversionOptions::oneplanner_derived_v10()), (std::vector<int64_t>{1, 2, 3, 4, 5}));
+  EXPECT_EQ(ids(MapConversionOptions::scene_v1()), (std::vector<int64_t>{1, 4, 5}));
+
+  // Presets: scene-v1 is v10 plus the lane set and km/h / 3.6.
+  const auto v10 = MapConversionOptions::oneplanner_derived_v10();
+  const auto scene = MapConversionOptions::scene_v1();
+  EXPECT_FALSE(v10.vehicle_lanes_only);
+  EXPECT_TRUE(v10.producer_speed_limit);
+  EXPECT_TRUE(scene.vehicle_lanes_only);
+  EXPECT_FALSE(scene.producer_speed_limit);
+  EXPECT_TRUE(scene.drivable_lanes_only && scene.centerline_from_bounds);
+  EXPECT_TRUE(scene.crosswalk_polygons && scene.linear_line_strings);
+  EXPECT_TRUE(scene.producer_slot_order && scene.producer_lane_selection);
+
+  // 36 km/h is 10 m/s in scene-v1; the producer's mph path is 4e-6 off.
+  const auto speed = [&](const MapConversionOptions & options) {
+    return *convert_to_internal_lanelet_map(lanelet::LaneletMapConstPtr(map), options)
+              .lane_segments.front()
+              .speed_limit_mps;
+  };
+  EXPECT_FLOAT_EQ(speed(scene), 10.0f);
+  EXPECT_NE(speed(v10), speed(scene));
 }
 
 int main(int argc, char ** argv)

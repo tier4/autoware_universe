@@ -12,6 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+#include "autoware/tensorrt_e2e/scene_acceleration.hpp"
 #include "autoware/tensorrt_e2e/timestamped_buffer.hpp"
 #ifdef NDEBUG
 #undef NDEBUG
@@ -73,6 +74,60 @@ int main() {
   stream.insert(1020, 2.0, 1000000);
   assert(stream.covers(1020) && !stream.covers(1040));
   std::cout << "Stream coverage of a target stamp: PASS\n";
+  // interpolate_or_hold(): T4Scene's rule, 200 ms.
+  {
+    constexpr int64_t kMs = 1000000, kMax = 200 * kMs;
+    const auto lerp = [](double a, double b, double alpha) { return a + alpha * (b - a); };
+    TimestampedBuffer<double> samples;
+    samples.insert(1000 * kMs, 1.0, 10000 * kMs);
+    samples.insert(1100 * kMs, 3.0, 10000 * kMs);
+    samples.insert(1500 * kMs, 7.0, 10000 * kMs);
+    const auto at = [&](int64_t ms) { return samples.interpolate_or_hold(ms * kMs, kMax, lerp); };
+    assert(at(1000) && *at(1000) == 1.0 && *at(1100) == 3.0);   // on a sample
+    assert(std::abs(*at(1025) - 1.5) < 1e-12);                   // between two
+    assert(!at(900));                                            // only later samples
+    assert(at(1300) && std::abs(*at(1300) - 5.0) < 1e-12);       // 200 ms from each side
+    assert(!at(1200));                                           // 300 ms from the later one
+    assert(!at(1301));                                           // 201 ms from the earlier one
+    assert(*at(1500) == 7.0);
+    assert(*at(1650) == 7.0);                                    // no later: previous held
+    assert(!at(1701));                                           // held too long
+  }
+  std::cout << "Interpolate or hold previous: PASS\n";
+  using namespace autoware::tensorrt_e2e;
+  // scene_acceleration(): the ego turns at 1 rad/s while the world acceleration stays
+  // (0, 1, 0); body-frame samples at 0 and 100 ms. The Scene's rule gives the exact body
+  // value at 50 ms, a blend of the body samples does not.
+  {
+    constexpr int64_t kMs = 1000000;
+    const auto yaw = [](int64_t ns) {
+      const double h = ns * 1e-9 / 2.0;
+      return Quat{0.0, 0.0, std::sin(h), std::cos(h)};
+    };
+    TimestampedBuffer<Vec3> body;
+    for (const int64_t ms : {0, 100}) {
+      const double a = ms * 1e-3;  // yaw: body = R(-yaw) (0, 1)
+      body.insert(ms * kMs, Vec3{std::sin(a), std::cos(a), 0.0}, 10000 * kMs);
+    }
+    const auto orientation = [&](int64_t ns) -> std::optional<Quat> { return yaw(ns); };
+    const auto linear = [](const Vec3 & v) { return v; };
+    const auto got =
+      scene_acceleration(body, 50 * kMs, 200 * kMs, yaw(50 * kMs), orientation, linear);
+    assert(got && std::abs(got->x - std::sin(0.05)) < 1e-9);
+    assert(std::abs(got->y - std::cos(0.05)) < 1e-9);
+    const double blended_y = 0.5 * (1.0 + std::cos(0.1));
+    assert(std::abs(blended_y - std::cos(0.05)) > 1e-4);  // body-frame blending differs
+    // A sample without an orientation is dropped: the earlier one is held, still exact.
+    const auto without_later = [&](int64_t ns) -> std::optional<Quat> {
+      return ns == 0 ? std::optional<Quat>(yaw(ns)) : std::nullopt;
+    };
+    const auto held =
+      scene_acceleration(body, 50 * kMs, 200 * kMs, yaw(50 * kMs), without_later, linear);
+    assert(held && std::abs(held->x - std::sin(0.05)) < 1e-9);
+    // Nothing within 200 ms: none.
+    assert(!scene_acceleration(body, 400 * kMs, 200 * kMs, yaw(0), orientation, linear));
+  }
+  std::cout << "Scene acceleration through world axes: PASS\n";
   std::cout << "Timestamp buffer: interpolation, duration retention, "
                "duplicate, bounds, staleness and reset PASS\n";
 }

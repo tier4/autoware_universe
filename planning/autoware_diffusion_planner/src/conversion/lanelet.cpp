@@ -299,6 +299,12 @@ LaneletMap convert_to_internal_lanelet_map(
     if (lane_subtypes.count(lanelet_subtype.value()) == 0) {
       continue;
     }
+    const std::string vehicle_participant = lanelet.attributeOr("participant:vehicle", "");
+    if (
+      options.vehicle_lanes_only &&
+      (lanelet_subtype.value() == "bicycle_lane" || vehicle_participant == "no")) {
+      continue;
+    }
     const Polyline left_boundary(
       interpolate_points(convert_to_polyline(lanelet.leftBound3d()), POINTS_PER_SEGMENT));
     const Polyline right_boundary(

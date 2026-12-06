@@ -12,6 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+#include "autoware/tensorrt_e2e/scene_acceleration.hpp"
 #include "autoware/tensorrt_e2e/tensorrt_e2e_node.hpp"
 #include "autoware/tensorrt_e2e/training_ego_shape.hpp"
 #include <autoware_utils_geometry/geometry.hpp>
@@ -393,7 +394,9 @@ void TensorrtE2eNode::create_providers()
     dp::MapConversionOptions map_options;
     std::optional<ContextInputProvider::EgoShape> training_ego_shape;
     if (feeds_derived_contract(derived_contract_)) {
-      map_options = dp::MapConversionOptions::oneplanner_derived_v10();
+      map_options = derived_contract_ == "scene-v1"
+                      ? dp::MapConversionOptions::scene_v1()
+                      : dp::MapConversionOptions::oneplanner_derived_v10();
       // The vehicle the model trained on; one it never saw is refused here.
       const auto & shape = training_ego_shape_for(vehicle_info_.wheel_base_m);
       if (ego_shape_from_training_table(derived_contract_)) {
@@ -592,10 +595,15 @@ std::optional<EgoFrame> TensorrtE2eNode::create_ego_frame(bool & deferred)
   // deferred, and the acceleration callback runs it again; past acceleration_max_wait_ms
   // the latest earlier sample is used, so a late or stalled stream costs at most that much.
   // A cap of 0 turns the wait off: the latest earlier sample, as before, and no warning.
+  // The Scene's dynamics (interpolated_ego_dynamics) interpolate acceleration and steering
+  // between the samples around the planning stamp, so they wait for the later one of both.
+  const bool scene_dynamics =
+    recorded_ego_dynamics_ && interpolated_ego_dynamics(derived_contract_);
   if (
     params_.acceleration_max_wait_ms > 0.0 &&
     find_spec(engine_->input_specs(), "ego_current_state") &&
-    !acceleration_history_.covers(target)) {
+    (!acceleration_history_.covers(target) ||
+     (scene_dynamics && !steering_history_.covers(target)))) {
     const auto now = std::chrono::steady_clock::now();
     if (!acceleration_wait_since_)
       acceleration_wait_since_ = now;
@@ -607,7 +615,8 @@ std::optional<EgoFrame> TensorrtE2eNode::create_ego_frame(bool & deferred)
     }
     RCLCPP_WARN_THROTTLE(
         get_logger(), *get_clock(), LOG_THROTTLE_INTERVAL_MS,
-        "No acceleration at the planning stamp after %.0f ms; using the latest earlier sample",
+        "No acceleration or steering at the planning stamp after %.0f ms; using the latest "
+        "earlier sample",
         waited_ms);
   }
 
@@ -617,14 +626,64 @@ std::optional<EgoFrame> TensorrtE2eNode::create_ego_frame(bool & deferred)
   ego.stamp = rclcpp::Time(target, get_clock()->get_clock_type());
   ego.sensor_stamp = rclcpp::Time(sensor_ns, get_clock()->get_clock_type());
   ego.sensor_pose = at_sensor->pose.pose;
-  if (const auto *accel =
-          acceleration_history_.at_or_before(target, 200000000LL)) {
-    ego.acceleration = *accel;
+  if (scene_dynamics) {
+    // T4Scene's rule (TimestampedBuffer::interpolate_or_hold): a sample on each side within
+    // 200 ms is interpolated, else the previous within 200 ms is held, else none; the
+    // acceleration through world axes as the Scene writer does (scene_acceleration). The twist
+    // is at_target's, interpolated above; there is no VelocityReport or heading_rate fallback.
+    const auto & o = ego.odometry.pose.pose.orientation;
+    const auto world_accel = scene_acceleration(
+      acceleration_history_, target, 200000000LL, Quat{o.x, o.y, o.z, o.w},
+      [this](const int64_t stamp_ns) -> std::optional<Quat> {
+        // The Scene's rule for the odometry at the sample's own time.
+        const auto odom = odometry_history_.interpolate_or_hold(
+          stamp_ns, 200000000LL, [](const Odometry & lo, const Odometry & hi, const double alpha) {
+            const auto & a = lo.pose.pose.orientation;
+            const auto & b = hi.pose.pose.orientation;
+            const auto q = slerp(Quat{a.x, a.y, a.z, a.w}, Quat{b.x, b.y, b.z, b.w}, alpha);
+            auto blended = lo;
+            blended.pose.pose.orientation.x = q.x;
+            blended.pose.pose.orientation.y = q.y;
+            blended.pose.pose.orientation.z = q.z;
+            blended.pose.pose.orientation.w = q.w;
+            return blended;
+          });
+        if (!odom) {
+          return std::nullopt;
+        }
+        const auto & q = odom->pose.pose.orientation;
+        return Quat{q.x, q.y, q.z, q.w};
+      },
+      [](const AccelWithCovarianceStamped & message) {
+        const auto & linear = message.accel.accel.linear;
+        return Vec3{linear.x, linear.y, linear.z};
+      });
+    if (world_accel) {
+      auto message = acceleration_history_.samples.back().value;
+      message.accel.accel.linear.x = world_accel->x;
+      message.accel.accel.linear.y = world_accel->y;
+      message.accel.accel.linear.z = world_accel->z;
+      ego.acceleration = message;
+    }
+    if (const auto steer = steering_history_.interpolate_or_hold(
+          target, 200000000LL,
+          [](const SteeringReport & lo, const SteeringReport & hi, const double alpha) {
+            auto blended = lo;
+            blended.steering_tire_angle +=
+              static_cast<float>(alpha * (hi.steering_tire_angle - lo.steering_tire_angle));
+            return blended;
+          })) {
+      ego.steering_angle = steer->steering_tire_angle;
+    }
+  } else {
+    if (const auto *accel = acceleration_history_.at_or_before(target, 200000000LL)) {
+      ego.acceleration = *accel;
+    }
+    if (const auto *steer = steering_history_.at_or_before(target, 200000000LL)) {
+      ego.steering_angle = steer->steering_tire_angle;
+    }
   }
-  if (const auto *steer = steering_history_.at_or_before(target, 200000000LL)) {
-    ego.steering_angle = steer->steering_tire_angle;
-  }
-  if (recorded_ego_dynamics_) {
+  if (recorded_ego_dynamics_ && !scene_dynamics) {
     // The twist exactly as the converter (e2e-data-producer parse_t4) built
     // the training rows: the LATEST kinematic_state at or before the
     // reference time -- not an interpolation -- and where its twist is

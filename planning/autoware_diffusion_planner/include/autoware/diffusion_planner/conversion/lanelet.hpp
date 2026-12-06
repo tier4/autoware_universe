@@ -95,6 +95,9 @@ struct MapConversionOptions
   bool centerline_from_bounds{false};
   //! Keep only DRIVABLE_LANE_SUBTYPES as lanes (else ACCEPTABLE_LANE_SUBTYPES).
   bool drivable_lanes_only{false};
+  //! With drivable_lanes_only, also drop bicycle_lane and every lanelet whose
+  //! `participant:vehicle` attribute is "no": the lanes a vehicle may drive.
+  bool vehicle_lanes_only{false};
   //! Crosswalk lanelets as POLYGON_TYPE_CROSSWALK polygons, outlined as the
   //! left bound followed by the right bound reversed.
   bool crosswalk_polygons{false};
@@ -124,6 +127,16 @@ struct MapConversionOptions
     options.producer_slot_order = true;
     options.producer_speed_limit = true;
     options.producer_lane_selection = true;
+    return options;
+  }
+
+  //! The map of a model trained on public Scene windows (contract "scene-v1"): the
+  //! v10 conversion with vehicle lanes only and the speed limit as km/h / 3.6.
+  static MapConversionOptions scene_v1()
+  {
+    auto options = oneplanner_derived_v10();
+    options.vehicle_lanes_only = true;
+    options.producer_speed_limit = false;
     return options;
   }
 };
