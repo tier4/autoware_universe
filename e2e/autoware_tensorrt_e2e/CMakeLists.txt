@@ -57,9 +57,13 @@ if(TRT_AVAIL AND CUDA_AVAIL)
 
   # CUDA architecture settings (aligned with autoware_tensorrt_vad)
   list(APPEND CUDA_NVCC_FLAGS "-gencode arch=compute_75,code=sm_75")
+  # Data-center GPUs (A100, H100): without them the kernels have no image there and every
+  # launch fails with cudaErrorNoKernelImageForDevice.
+  list(APPEND CUDA_NVCC_FLAGS "-gencode arch=compute_80,code=sm_80")
   list(APPEND CUDA_NVCC_FLAGS "-gencode arch=compute_86,code=sm_86")
   list(APPEND CUDA_NVCC_FLAGS "-gencode arch=compute_87,code=sm_87")
   list(APPEND CUDA_NVCC_FLAGS "-gencode arch=compute_89,code=sm_89")
+  list(APPEND CUDA_NVCC_FLAGS "-gencode arch=compute_90,code=sm_90")
   if(CUDA_VERSION VERSION_GREATER_EQUAL "12.8")
     if(CUDA_VERSION VERSION_LESS "13.0")
       list(APPEND CUDA_NVCC_FLAGS "-gencode arch=compute_101,code=sm_101")
