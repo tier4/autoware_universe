@@ -168,10 +168,15 @@ tl::expected<void, std::string> RoadFollowingChecker::update(
   const std::shared_ptr<const lanelet::LaneletMap> & lanelet_map,
   const lanelet::routing::RoutingGraphConstPtr & routing_graph)
 {
-  // Red stub: it builds in each call, and a failed build keeps the old chains. The green step
-  // builds only for a new route or map, and a failed build keeps no chain.
+  // The pointers tell a new message from an old one. A failed build is not built again for the same
+  // inputs, so its reason comes only once.
+  if (route == route_ && lanelet_map == lanelet_map_) {
+    return {};
+  }
   route_ = route;
   lanelet_map_ = lanelet_map;
+  chains_.clear();  // A failed build keeps no chain.
+
   if (!route) {
     return tl::make_unexpected("the route is missing");
   }
