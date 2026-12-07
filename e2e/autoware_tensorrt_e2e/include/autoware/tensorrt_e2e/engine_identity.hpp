@@ -22,6 +22,7 @@
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <sys/stat.h>
 #include <cstdio>
 #include <cstdlib>
 #include <unistd.h>
@@ -51,6 +52,20 @@ inline std::string file_sha256(const std::filesystem::path &path) {
            << static_cast<int>(digest[i]);
   return output.str();
 }
+// Mode of an ordinary create (0666 & ~umask), so a published file is what a plain open(O_CREAT)
+// would give; mkstemp makes 0600. umask() is process-wide and not thread-safe (we are
+// multithreaded), so the mask is read from /proc/self/status; 0600 if that is unavailable.
+inline mode_t create_mode_from_umask()
+{
+  std::ifstream status("/proc/self/status");
+  for (std::string line; std::getline(status, line);) {
+    if (line.rfind("Umask:", 0) == 0) {
+      return 0666 & ~static_cast<mode_t>(std::strtoul(line.c_str() + 6, nullptr, 8));
+    }
+  }
+  return 0600;
+}
+
 // Publishes `size` bytes at `path` so that readers and concurrent writers see one complete
 // file: written to a uniquely named file (mkstemp) in the same directory, flushed to disk,
 // then renamed over `path`, which is atomic on POSIX file systems.
@@ -70,18 +85,13 @@ inline void publish_file_atomically(const std::filesystem::path &path,
     if (ok)
       written += static_cast<std::size_t>(count);
   }
+  ok = ok && fchmod(fd, create_mode_from_umask()) == 0;
   ok = ok && fsync(fd) == 0;
   ok = (close(fd) == 0) && ok;
   if (!ok) {
     std::filesystem::remove(temporary);
     throw std::runtime_error("Cannot write: " + temporary.string());
   }
-  // Readable by the group and others as an ordinary create would be (mkstemp makes 0600).
-  std::filesystem::permissions(
-      temporary,
-      std::filesystem::perms::owner_read | std::filesystem::perms::owner_write |
-          std::filesystem::perms::group_read | std::filesystem::perms::others_read,
-      std::filesystem::perm_options::replace);
   std::error_code error;
   std::filesystem::rename(temporary, path, error);
   if (error) {

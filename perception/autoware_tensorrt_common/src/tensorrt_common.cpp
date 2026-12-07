@@ -25,6 +25,7 @@
 #include <unistd.h>
 
 #include <cmath>
+#include <cstdlib>
 #include <fstream>
 #include <iostream>
 #include <memory>
@@ -532,6 +533,20 @@ bool TrtCommon::initialize()
   return true;
 }
 
+// Mode of an ordinary create (0666 & ~umask), so a published file is what a plain open(O_CREAT)
+// would give; mkstemp makes 0600. umask() is process-wide and not thread-safe (we are
+// multithreaded), so the mask is read from /proc/self/status; 0600 if that is unavailable.
+static mode_t create_mode_from_umask()
+{
+  std::ifstream status("/proc/self/status");
+  for (std::string line; std::getline(status, line);) {
+    if (line.rfind("Umask:", 0) == 0) {
+      return 0666 & ~static_cast<mode_t>(std::strtoul(line.c_str() + 6, nullptr, 8));
+    }
+  }
+  return 0600;
+}
+
 bool TrtCommon::buildEngineFromOnnx()
 {
   // Build engine
@@ -568,7 +583,7 @@ bool TrtCommon::buildEngineFromOnnx()
       ok = count > 0;
       if (ok) written += static_cast<size_t>(count);
     }
-    ok = ok && fchmod(fd, 0644) == 0;  // as an ordinary create would be; mkstemp makes 0600
+    ok = ok && fchmod(fd, create_mode_from_umask()) == 0;
     ok = ok && fsync(fd) == 0;
     ok = (close(fd) == 0) && ok;
     ok = ok && ::rename(name.data(), trt_config_->engine_path.c_str()) == 0;

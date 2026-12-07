@@ -18,6 +18,7 @@
 // at once leaves one matching identity.
 #include "autoware/tensorrt_e2e/engine_identity.hpp"
 
+#include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -143,6 +144,15 @@ int main(int argc, char ** argv)
     });
   check(engine_identity_matches(onnx, engine), "the identity does not match the engine");
   check(files_in(dir) == 3, "a temporary file was left (expected the onnx, engine, identity)");
+
+  // The published mode is that of an ordinary create: 0666 & ~umask.
+  for (const mode_t mask : {mode_t{022}, mode_t{077}}) {
+    umask(mask);
+    publish_file_atomically(target, "x", 1);
+    struct stat info;
+    check(stat(target.c_str(), &info) == 0, "stat");
+    check((info.st_mode & 0777) == (0666 & ~mask), "the published mode does not follow the umask");
+  }
   std::error_code ignored;
   fs::remove_all(dir, ignored);
   return 0;
