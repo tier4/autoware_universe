@@ -487,8 +487,8 @@ MetricReport TrajectoryFeasibilityFilter::check_switch_acceleration(
   const auto generator_name =
     name_it == context.generator_names.end() ? std::string{} : name_it->second;
   const auto [delta_accel, is_ok] = is_switch_acceleration_ok(
-    candidate_trajectory.points, generator_name, context,
-    params_.switch_acceleration.enable, params_.switch_acceleration.max_switch_accel_delta,
+    candidate_trajectory.points, generator_name, context, params_.switch_acceleration.enable,
+    params_.switch_acceleration.max_switch_accel_delta,
     params_.switch_acceleration.max_switch_decel_delta);
 
   RiskLevel risk_level;
@@ -745,12 +745,17 @@ std::pair<double, bool> is_switch_acceleration_ok(
 {
   const auto source_name = generator_source_name(generator_name);
   const auto previous_source = context.previous_selected_generator_name
-                                  ? generator_source_name(*context.previous_selected_generator_name)
-                                  : std::string{};
+                                 ? generator_source_name(*context.previous_selected_generator_name)
+                                 : std::string{};
   if (
     !enable || source_name.empty() || !context.previous_selected_generator_name ||
     source_name == previous_source || !context.acceleration || !context.odometry ||
     traj_points.empty()) {
+    return {0.0, true};
+  }
+
+  // skip for reverse motion
+  if (context.odometry->twist.twist.linear.x < 0.0) {
     return {0.0, true};
   }
 
