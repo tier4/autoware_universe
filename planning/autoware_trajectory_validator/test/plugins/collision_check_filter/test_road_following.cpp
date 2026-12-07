@@ -586,29 +586,55 @@ TEST(FollowsChain, RearInTurnLaneletGivesFalse)
 
 TEST(FollowsChain, LateralOverLimitGivesFalse)
 {
-  // In the 5 m lane, the footprint stays inside the chain polygon at 0.4 m and at 0.6 m left of
-  // the centerline. The lateral distance 0.4 m is under the 0.5 m limit, and 0.6 m is over it.
+  // In the 5 m lane, the footprint stays inside the chain polygon at 0.4 m and at 0.6 m left and
+  // right of the centerline. The lateral distance 0.4 m is under the 0.5 m limit, and 0.6 m is over
+  // it. Right of the centerline, the distance is negative, so only its size counts.
   const auto test_map = make_wide_lane_map();
   const auto chain = make_one_lanelet_chain(test_map, 1);
   const auto under_limit = make_ego_trajectory({make_pose(10.0, 0.4, 0.0)});
   const auto over_limit = make_ego_trajectory({make_pose(10.0, 0.6, 0.0)});
+  const auto right_under_limit = make_ego_trajectory({make_pose(10.0, -0.4, 0.0)});
+  const auto right_over_limit = make_ego_trajectory({make_pose(10.0, -0.6, 0.0)});
 
   EXPECT_TRUE(road_following::follows_chain(chain, under_limit, 1U, RoadFollowingParams{}));
   EXPECT_FALSE(road_following::follows_chain(chain, over_limit, 1U, RoadFollowingParams{}));
+  EXPECT_TRUE(road_following::follows_chain(chain, right_under_limit, 1U, RoadFollowingParams{}));
+  EXPECT_FALSE(road_following::follows_chain(chain, right_over_limit, 1U, RoadFollowingParams{}));
 }
 
 TEST(FollowsChain, HeadingOverLimitGivesFalse)
 {
   // In the 5 m lane, the footprint on the centerline stays inside the chain polygon with a heading
-  // of 0.05 rad and of 0.15 rad. The heading deviation 0.05 rad is under the 0.1 rad limit, and
-  // 0.15 rad is over it.
+  // of 0.05 rad and of 0.15 rad to the left and to the right. The heading deviation 0.05 rad is
+  // under the 0.1 rad limit, and 0.15 rad is over it. To the right, the deviation is negative, so
+  // only its size counts.
   const auto test_map = make_wide_lane_map();
   const auto chain = make_one_lanelet_chain(test_map, 1);
   const auto under_limit = make_ego_trajectory({make_pose(10.0, 0.0, 0.05)});
   const auto over_limit = make_ego_trajectory({make_pose(10.0, 0.0, 0.15)});
+  const auto right_under_limit = make_ego_trajectory({make_pose(10.0, 0.0, -0.05)});
+  const auto right_over_limit = make_ego_trajectory({make_pose(10.0, 0.0, -0.15)});
 
   EXPECT_TRUE(road_following::follows_chain(chain, under_limit, 1U, RoadFollowingParams{}));
   EXPECT_FALSE(road_following::follows_chain(chain, over_limit, 1U, RoadFollowingParams{}));
+  EXPECT_TRUE(road_following::follows_chain(chain, right_under_limit, 1U, RoadFollowingParams{}));
+  EXPECT_FALSE(road_following::follows_chain(chain, right_over_limit, 1U, RoadFollowingParams{}));
+
+  // The 5 m lane of west_map goes west, from x = 40 m to 0, so its centerline angle is pi. The
+  // heading -pi + 0.05 rad is 0.05 rad from pi, and -pi + 0.15 rad is 0.15 rad from pi. Without
+  // the wrap of the difference to [-pi, pi], both differences are near -2 pi.
+  constexpr double half_width = 2.5;
+  TestMap west_map;
+  west_map.add_lanelet(
+    1, {{40.0, -half_width}, {0.0, -half_width}}, {{40.0, half_width}, {0.0, half_width}});
+  const auto west_chain = make_one_lanelet_chain(west_map, 1);
+  const auto west_under_limit = make_ego_trajectory({make_pose(20.0, 0.0, -M_PI + 0.05)});
+  const auto west_over_limit = make_ego_trajectory({make_pose(20.0, 0.0, -M_PI + 0.15)});
+
+  EXPECT_TRUE(
+    road_following::follows_chain(west_chain, west_under_limit, 1U, RoadFollowingParams{}));
+  EXPECT_FALSE(
+    road_following::follows_chain(west_chain, west_over_limit, 1U, RoadFollowingParams{}));
 }
 
 TEST(FollowsChain, EmptyWindowGivesTrue)
