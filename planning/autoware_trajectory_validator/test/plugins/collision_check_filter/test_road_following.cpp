@@ -35,7 +35,6 @@
 #include <cstdint>
 #include <map>
 #include <memory>
-#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -644,10 +643,13 @@ TEST(RoadFollowingChecker, NullInputGivesErrorWithItsName)
   const auto lanelet_map = test_map.map_ptr();
   const auto routing_graph = test_map.routing_graph();
 
-  const auto no_route =
-    road_following::RoadFollowingChecker::create(nullptr, lanelet_map, routing_graph);
-  const auto no_map = road_following::RoadFollowingChecker::create(route, nullptr, routing_graph);
-  const auto no_graph = road_following::RoadFollowingChecker::create(route, lanelet_map, nullptr);
+  // Each case uses a new checker, so each update builds.
+  road_following::RoadFollowingChecker no_route_checker;
+  road_following::RoadFollowingChecker no_map_checker;
+  road_following::RoadFollowingChecker no_graph_checker;
+  const auto no_route = no_route_checker.update(nullptr, lanelet_map, routing_graph);
+  const auto no_map = no_map_checker.update(route, nullptr, routing_graph);
+  const auto no_graph = no_graph_checker.update(route, lanelet_map, nullptr);
 
   ASSERT_FALSE(no_route.has_value());
   EXPECT_EQ(no_route.error(), "the route is missing");
@@ -659,13 +661,14 @@ TEST(RoadFollowingChecker, NullInputGivesErrorWithItsName)
 
 TEST(RoadFollowingChecker, ListErrorIsPassedOn)
 {
-  // build_lanelet_lists fails for a route lanelet that is not in the map. create returns that
+  // build_lanelet_lists fails for a route lanelet that is not in the map. update returns that
   // reason as it is.
   TestMap test_map;
   test_map.add_straight_lanelet(1, 0.0, 10.0);
+  road_following::RoadFollowingChecker checker;
 
-  const auto result = road_following::RoadFollowingChecker::create(
-    make_route_ptr({{1}, {99}}), test_map.map_ptr(), test_map.routing_graph());
+  const auto result =
+    checker.update(make_route_ptr({{1}, {99}}), test_map.map_ptr(), test_map.routing_graph());
 
   ASSERT_FALSE(result.has_value());
   EXPECT_EQ(result.error(), "route lanelet 99 is not in the map");
@@ -679,28 +682,30 @@ TEST(RoadFollowingChecker, TurnOnlyRouteGivesNoChain)
   test_map.add_lanelet(
     1, {{0.0, k_half_width}, {10.0, k_half_width}}, {{0.0, -k_half_width}, {10.0, -k_half_width}},
     "right");
+  road_following::RoadFollowingChecker checker;
 
-  const auto result = road_following::RoadFollowingChecker::create(
-    make_route_ptr({{1}}), test_map.map_ptr(), test_map.routing_graph());
+  const auto result =
+    checker.update(make_route_ptr({{1}}), test_map.map_ptr(), test_map.routing_graph());
 
   ASSERT_TRUE(result.has_value()) << result.error();
-  EXPECT_TRUE(result->chains().empty());
-  EXPECT_FALSE(result->is_road_following(
+  EXPECT_TRUE(checker.chains().empty());
+  EXPECT_FALSE(checker.is_road_following(
     make_ego_trajectory({make_pose(5.0, 0.0, 0.0)}), RoadFollowingParams{}));
 }
 
 TEST(RoadFollowingChecker, LaneShiftRouteGivesTwoChains)
 {
   // The route {1}, {2}, {4} gives the lists {1} and {1, 2, 4} (LaneShiftAtBranchPoint), and
-  // create makes one chain for each list.
+  // update makes one chain for each list.
   const auto test_map = make_lane_shift_map();
+  road_following::RoadFollowingChecker checker;
 
-  const auto result = road_following::RoadFollowingChecker::create(
-    make_route_ptr({{1}, {2}, {4}}), test_map.map_ptr(), test_map.routing_graph());
+  const auto result =
+    checker.update(make_route_ptr({{1}, {2}, {4}}), test_map.map_ptr(), test_map.routing_graph());
 
   ASSERT_TRUE(result.has_value()) << result.error();
   std::vector<lanelet::ConstLanelets> chain_lanelets;
-  for (const auto & chain : result->chains()) {
+  for (const auto & chain : checker.chains()) {
     chain_lanelets.push_back(chain.lanelets);
   }
   EXPECT_EQ(to_sorted_ids(chain_lanelets), (IdLists{{1}, {1, 2, 4}}));
@@ -731,9 +736,11 @@ TestMap make_two_lane_map()
 
 road_following::RoadFollowingChecker make_checker(const TestMap & test_map, const IdLists & route)
 {
-  return road_following::RoadFollowingChecker::create(
-           make_route_ptr(route), test_map.map_ptr(), test_map.routing_graph())
-    .value();
+  road_following::RoadFollowingChecker checker;
+  const auto updated =
+    checker.update(make_route_ptr(route), test_map.map_ptr(), test_map.routing_graph());
+  EXPECT_TRUE(updated.has_value()) << updated.error();
+  return checker;
 }
 
 TEST(IsRoadFollowing, WindowInsideOneLaneGivesTrue)
@@ -826,86 +833,94 @@ TEST(IsRoadFollowing, EgoNotOnRouteGivesFalse)
   EXPECT_FALSE(checker.is_road_following(trajectory, RoadFollowingParams{}));
 }
 
-// Returns the cache of `route` on `test_map`, built without build_cache, so the is_cache_valid
-// tests do not depend on it.
-road_following::CheckerCache make_cache(
-  const LaneletRoute::ConstSharedPtr & route, const TestMap & test_map)
+TEST(CheckerUpdate, NewCheckerHasNoChain)
 {
-  return road_following::CheckerCache{
-    route, test_map.map_ptr(),
-    road_following::RoadFollowingChecker::create(
-      route, test_map.map_ptr(), test_map.routing_graph())};
+  // Before the first update, the checker has no chain, so the result is false.
+  const road_following::RoadFollowingChecker checker{};
+
+  EXPECT_TRUE(checker.chains().empty());
+  EXPECT_FALSE(checker.is_road_following(
+    make_ego_trajectory({make_pose(5.0, 0.0, 0.0)}), RoadFollowingParams{}));
 }
 
-TEST(CheckerCache, NoCacheIsNotValid)
+TEST(CheckerUpdate, SameInputsKeepChains)
 {
-  const auto test_map = make_lane_shift_map();
-
-  EXPECT_FALSE(
-    road_following::is_cache_valid(
-      std::nullopt, make_route_ptr({{1}, {2}, {4}}), test_map.map_ptr()));
-}
-
-TEST(CheckerCache, SameRouteAndMapIsValid)
-{
+  // For the same route pointer and map pointer, update builds nothing. The null routing graph
+  // shows it, because a build gives the error "the routing graph is missing".
   const auto test_map = make_lane_shift_map();
   const auto route = make_route_ptr({{1}, {2}, {4}});
-  const std::optional<road_following::CheckerCache> cache = make_cache(route, test_map);
+  road_following::RoadFollowingChecker checker;
+  ASSERT_TRUE(checker.update(route, test_map.map_ptr(), test_map.routing_graph()).has_value());
 
-  EXPECT_TRUE(road_following::is_cache_valid(cache, route, test_map.map_ptr()));
+  const auto result = checker.update(route, test_map.map_ptr(), nullptr);
+
+  EXPECT_TRUE(result.has_value()) << result.error();
+  EXPECT_EQ(checker.chains().size(), 2U);
 }
 
-TEST(CheckerCache, NewRouteIsNotValid)
+TEST(CheckerUpdate, NewRouteBuildsAgain)
 {
-  // A new route message is a new route, also with the same lanelets.
+  // A new route message is a new route, also with the same lanelets. The build runs, so the null
+  // routing graph gives an error.
   const auto test_map = make_lane_shift_map();
-  const std::optional<road_following::CheckerCache> cache =
-    make_cache(make_route_ptr({{1}, {2}, {4}}), test_map);
+  road_following::RoadFollowingChecker checker;
+  ASSERT_TRUE(
+    checker.update(make_route_ptr({{1}, {2}, {4}}), test_map.map_ptr(), test_map.routing_graph())
+      .has_value());
 
-  EXPECT_FALSE(
-    road_following::is_cache_valid(cache, make_route_ptr({{1}, {2}, {4}}), test_map.map_ptr()));
+  const auto result = checker.update(make_route_ptr({{1}, {2}, {4}}), test_map.map_ptr(), nullptr);
+
+  ASSERT_FALSE(result.has_value());
+  EXPECT_EQ(result.error(), "the routing graph is missing");
 }
 
-TEST(CheckerCache, NewMapIsNotValid)
+TEST(CheckerUpdate, NewMapBuildsAgain)
 {
   // A new map object is a new map, also with the same lanelets.
   const auto test_map = make_lane_shift_map();
   const auto new_map = make_lane_shift_map();
   const auto route = make_route_ptr({{1}, {2}, {4}});
-  const std::optional<road_following::CheckerCache> cache = make_cache(route, test_map);
+  road_following::RoadFollowingChecker checker;
+  ASSERT_TRUE(checker.update(route, test_map.map_ptr(), test_map.routing_graph()).has_value());
 
-  EXPECT_FALSE(road_following::is_cache_valid(cache, route, new_map.map_ptr()));
+  const auto result = checker.update(route, new_map.map_ptr(), nullptr);
+
+  ASSERT_FALSE(result.has_value());
+  EXPECT_EQ(result.error(), "the routing graph is missing");
 }
 
-TEST(CheckerCache, BuildKeepsInputsAndChecker)
+TEST(CheckerUpdate, FailedBuildIsNotRetried)
 {
-  // The route {1}, {2}, {4} gives two chains (LaneShiftRouteGivesTwoChains).
-  const auto test_map = make_lane_shift_map();
-  const auto route = make_route_ptr({{1}, {2}, {4}});
-
-  const auto cache =
-    road_following::build_cache(route, test_map.map_ptr(), test_map.routing_graph());
-
-  EXPECT_EQ(cache.route, route);
-  EXPECT_EQ(cache.lanelet_map, test_map.map_ptr());
-  ASSERT_TRUE(cache.checker.has_value()) << cache.checker.error();
-  EXPECT_EQ(cache.checker->chains().size(), 2U);
-}
-
-TEST(CheckerCache, FailedBuildStaysValid)
-{
-  // create fails for a route lanelet that is not in the map (ListErrorIsPassedOn). The cache
-  // keeps the reason and stays valid for the same route and map, so no rebuild runs.
+  // A failed build gives its reason once. For the same route and map, the next update builds
+  // nothing and gives no error, so CCF logs the reason once.
   TestMap test_map;
   test_map.add_straight_lanelet(1, 0.0, 10.0);
   const auto route = make_route_ptr({{1}, {99}});
+  road_following::RoadFollowingChecker checker;
+  const auto first = checker.update(route, test_map.map_ptr(), test_map.routing_graph());
+  ASSERT_FALSE(first.has_value());
+  EXPECT_EQ(first.error(), "route lanelet 99 is not in the map");
 
-  const std::optional<road_following::CheckerCache> cache =
-    road_following::build_cache(route, test_map.map_ptr(), test_map.routing_graph());
+  const auto second = checker.update(route, test_map.map_ptr(), test_map.routing_graph());
 
-  ASSERT_FALSE(cache->checker.has_value());
-  EXPECT_EQ(cache->checker.error(), "route lanelet 99 is not in the map");
-  EXPECT_TRUE(road_following::is_cache_valid(cache, route, test_map.map_ptr()));
+  EXPECT_TRUE(second.has_value()) << second.error();
+  EXPECT_TRUE(checker.chains().empty());
+}
+
+TEST(CheckerUpdate, FailedBuildDropsOldChains)
+{
+  // A failed build keeps no chain, so the result is false until the route or the map changes.
+  const auto test_map = make_lane_shift_map();
+  road_following::RoadFollowingChecker checker;
+  ASSERT_TRUE(
+    checker.update(make_route_ptr({{1}, {2}, {4}}), test_map.map_ptr(), test_map.routing_graph())
+      .has_value());
+
+  const auto result =
+    checker.update(make_route_ptr({{1}, {99}}), test_map.map_ptr(), test_map.routing_graph());
+
+  ASSERT_FALSE(result.has_value());
+  EXPECT_TRUE(checker.chains().empty());
 }
 }  // namespace
 }  // namespace autoware::trajectory_validator::plugin::safety

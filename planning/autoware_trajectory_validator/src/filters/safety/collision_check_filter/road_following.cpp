@@ -163,16 +163,15 @@ bool follows_chain(
   return true;
 }
 
-RoadFollowingChecker::RoadFollowingChecker(std::vector<LaneChain> chains)
-: chains_(std::move(chains))
-{
-}
-
-tl::expected<RoadFollowingChecker, std::string> RoadFollowingChecker::create(
+tl::expected<void, std::string> RoadFollowingChecker::update(
   const LaneletRoute::ConstSharedPtr & route,
   const std::shared_ptr<const lanelet::LaneletMap> & lanelet_map,
   const lanelet::routing::RoutingGraphConstPtr & routing_graph)
 {
+  // Red stub: it builds in each call, and a failed build keeps the old chains. The green step
+  // builds only for a new route or map, and a failed build keeps no chain.
+  route_ = route;
+  lanelet_map_ = lanelet_map;
   if (!route) {
     return tl::make_unexpected("the route is missing");
   }
@@ -198,7 +197,8 @@ tl::expected<RoadFollowingChecker, std::string> RoadFollowingChecker::create(
     chains.push_back(std::move(*chain));
   }
   // A route of turn lanelets only gives no chain. Then no chain can pass, so the result is false.
-  return RoadFollowingChecker(std::move(chains));
+  chains_ = std::move(chains);
+  return {};
 }
 
 bool RoadFollowingChecker::is_road_following(
@@ -214,23 +214,5 @@ bool RoadFollowingChecker::is_road_following(
 const std::vector<LaneChain> & RoadFollowingChecker::chains() const
 {
   return chains_;
-}
-
-bool is_cache_valid(
-  const std::optional<CheckerCache> & cache, const LaneletRoute::ConstSharedPtr & route,
-  const std::shared_ptr<const lanelet::LaneletMap> & lanelet_map)
-{
-  // The pointers tell a new message from an old one. A failed build stays valid, so create does
-  // not run again in each cycle for the same inputs.
-  return cache.has_value() && cache->route == route && cache->lanelet_map == lanelet_map;
-}
-
-CheckerCache build_cache(
-  const LaneletRoute::ConstSharedPtr & route,
-  const std::shared_ptr<const lanelet::LaneletMap> & lanelet_map,
-  const lanelet::routing::RoutingGraphConstPtr & routing_graph)
-{
-  return CheckerCache{
-    route, lanelet_map, RoadFollowingChecker::create(route, lanelet_map, routing_graph)};
 }
 }  // namespace autoware::trajectory_validator::plugin::safety::road_following
