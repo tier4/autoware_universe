@@ -34,7 +34,9 @@
  * lanelet are decided at the cloud pose (`EgoFrame::sensor_to_map`), and only the points
  * written into the tensors are expressed in the planning frame (`EgoFrame::map_to_ego`).
  * Under `cloud_stamp` the two frames are one, and every function here reduces to the plain
- * diffusion-planner call.
+ * diffusion-planner call. A scene-v1 model's map is cut around the planning pose instead
+ * (map_at_planning_pose): the node then sets `sensor_to_map` to `ego_to_map`, and nothing
+ * below moves any point.
  *
  * Only the shared package's existing API is used. Lanes split selection from writing, so
  * they are written straight into the planning frame. Polygons and line strings sort and
