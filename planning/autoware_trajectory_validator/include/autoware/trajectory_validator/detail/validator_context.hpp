@@ -47,10 +47,13 @@ struct ValidatorContext
   autoware_perception_msgs::msg::TrafficLightGroupArray::ConstSharedPtr traffic_light_signals;
   autoware_planning_msgs::msg::LaneletRoute::ConstSharedPtr route;
   sensor_msgs::msg::PointCloud2::ConstSharedPtr segmented_pointcloud;
-  // Generator name prefix of the trajectory published on the previous cycle. Unset until the first
+  // Source prefix of the last published trajectory, up to the first '_'. Unset until the first
+  // trajectory is published. TrajectorySelectorNode fills this; the switch check skips when it is
+  // unset.
   std::optional<std::string> previous_selected_generator_name;
-  // Generator id to name for this validation cycle. Filled once from
-  // generator_info.
+  // Generator id to full generator name for this validation cycle. Filled once from generator_info.
+  // The switch check needs this map and the selector-filled previous source; if either is missing
+  // the check skips.
   std::unordered_map<std::array<uint8_t, 16>, std::string, UuidHash> generator_names;
 };
 

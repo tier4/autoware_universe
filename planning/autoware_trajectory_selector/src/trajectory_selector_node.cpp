@@ -14,6 +14,7 @@
 
 #include "autoware/trajectory_selector/trajectory_selector_node.hpp"
 
+#include <autoware/trajectory_adapter/trajectory_adapter.hpp>
 #include <autoware_utils_uuid/uuid_helper.hpp>
 #include <rclcpp/node_interfaces/node_parameters_interface.hpp>
 

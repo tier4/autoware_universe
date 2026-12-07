@@ -88,17 +88,21 @@ validator:
       enable:
         type: bool
         default_value: true
-        description: Enable the cross-source acceleration continuity check. A violation is HIGH_CAUTION and only penalizes ranking.
+        description: Enable the cross-source acceleration continuity check. A violation is HIGH_CAUTION and only penalizes ranking. The check needs the selector-filled previous source and the cycle generator_names map; otherwise it skips.
         read_only: false
       max_switch_accel_delta:
         type: double
         default_value: 1.0
-        description: Maximum allowed increase of near-ego trajectory acceleration above ego acceleration when the candidate generator differs from the previously selected one (m/s^2).
+        description: Maximum allowed increase of near-ego trajectory acceleration above ego acceleration when the candidate generator differs from the previously selected one (m/s^2). Requires the selector-filled previous source and the cycle generator_names map.
+        validation:
+          gt_eq<>: [0.0]
         read_only: false
       max_switch_decel_delta:
         type: double
         default_value: 0.5
-        description: Maximum allowed decrease of near-ego trajectory acceleration below ego acceleration when the candidate generator differs from the previously selected one (m/s^2).
+        description: Maximum allowed decrease of near-ego trajectory acceleration below ego acceleration when the candidate generator differs from the previously selected one (m/s^2). Requires the selector-filled previous source and the cycle generator_names map.
+        validation:
+          gt_eq<>: [0.0]
         read_only: false
 
   collision_check:
