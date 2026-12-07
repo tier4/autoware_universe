@@ -21,6 +21,8 @@
 #include <NvInferPlugin.h>
 #include <NvInferRuntime.h>
 #include <dlfcn.h>
+#include <sys/stat.h>
+#include <unistd.h>
 
 #include <cmath>
 #include <fstream>
@@ -547,15 +549,35 @@ bool TrtCommon::buildEngineFromOnnx()
     return false;
   }
 
-  // Save engine
-  std::ofstream file;
-  file.open(trt_config_->engine_path, std::ios::binary | std::ios::out);
-  if (!file.is_open()) {
-    logger_->log(nvinfer1::ILogger::Severity::kERROR, "Fail to open engine file");
-    return false;
+  // Save engine: one complete file whichever processes build it at once (a unique temporary
+  // file in the same directory, flushed, then renamed into place).
+  {
+    const std::string pattern = trt_config_->engine_path.string() + ".XXXXXX";
+    std::vector<char> name(pattern.begin(), pattern.end());
+    name.push_back('\0');
+    const int fd = mkstemp(name.data());
+    if (fd < 0) {
+      logger_->log(nvinfer1::ILogger::Severity::kERROR, "Fail to open engine file");
+      return false;
+    }
+    const char * bytes = reinterpret_cast<const char *>(plan->data());  // NOLINT
+    size_t written = 0;
+    bool ok = true;
+    while (ok && written < plan->size()) {
+      const ssize_t count = ::write(fd, bytes + written, plan->size() - written);
+      ok = count > 0;
+      if (ok) written += static_cast<size_t>(count);
+    }
+    ok = ok && fchmod(fd, 0644) == 0;  // as an ordinary create would be; mkstemp makes 0600
+    ok = ok && fsync(fd) == 0;
+    ok = (close(fd) == 0) && ok;
+    ok = ok && ::rename(name.data(), trt_config_->engine_path.c_str()) == 0;
+    if (!ok) {
+      ::unlink(name.data());
+      logger_->log(nvinfer1::ILogger::Severity::kERROR, "Fail to write engine file");
+      return false;
+    }
   }
-  file.write(reinterpret_cast<const char *>(plan->data()), plan->size());  // NOLINT
-  file.close();
 
   context_ = TrtUniquePtr<nvinfer1::IExecutionContext>(engine_->createExecutionContext());
   if (!context_) {

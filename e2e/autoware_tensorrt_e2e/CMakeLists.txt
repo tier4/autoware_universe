@@ -169,6 +169,12 @@ if(BUILD_TESTING)
   file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/deployment-checks")
   add_test(NAME deployment_checks COMMAND test_deployment_checks
     "${CMAKE_CURRENT_BINARY_DIR}/deployment-checks")
+  add_executable(test_engine_publish test/engine_publish_standalone.cpp)
+  target_include_directories(test_engine_publish PRIVATE include)
+  target_link_libraries(test_engine_publish OpenSSL::Crypto)
+  target_compile_features(test_engine_publish PRIVATE cxx_std_17)
+  add_test(NAME engine_publish COMMAND test_engine_publish
+    "${CMAKE_CURRENT_BINARY_DIR}/deployment-checks")
   add_executable(test_timestamped_buffer test/timestamped_buffer_standalone.cpp)
   target_include_directories(test_timestamped_buffer PRIVATE include)
   target_compile_features(test_timestamped_buffer PRIVATE cxx_std_17)
