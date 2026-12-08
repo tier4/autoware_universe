@@ -54,30 +54,32 @@ private:
     const SpeedLimitTransition & state, const FilterContext & context) const;
 
   MetricReport check_speed(
-    const TrajectoryPoints & traj_points, const FilterContext & context) const;
+    const CandidateTrajectory & candidate_trajectory, const FilterContext & context) const;
   MetricReport check_lanelet_speed_limit(
-    const TrajectoryPoints & traj_points, const FilterContext & context) const;
+    const CandidateTrajectory & candidate_trajectory, const FilterContext & context) const;
   MetricReport check_acceleration(
-    const TrajectoryPoints & traj_points, const FilterContext & context) const;
+    const CandidateTrajectory & candidate_trajectory, const FilterContext & context) const;
   MetricReport check_deceleration(
-    const TrajectoryPoints & traj_points, const FilterContext & context) const;
+    const CandidateTrajectory & candidate_trajectory, const FilterContext & context) const;
   MetricReport check_yaw_deviation(
-    const TrajectoryPoints & traj_points, const FilterContext & context) const;
+    const CandidateTrajectory & candidate_trajectory, const FilterContext & context) const;
   MetricReport check_velocity_deviation(
-    const TrajectoryPoints & traj_points, const FilterContext & context) const;
+    const CandidateTrajectory & candidate_trajectory, const FilterContext & context) const;
   MetricReport check_lateral_acceleration(
-    const TrajectoryPoints & traj_points, const FilterContext & context) const;
+    const CandidateTrajectory & candidate_trajectory, const FilterContext & context) const;
   MetricReport check_distance_deviation(
-    const TrajectoryPoints & traj_points, const FilterContext & context) const;
+    const CandidateTrajectory & candidate_trajectory, const FilterContext & context) const;
   MetricReport check_steering_angle(
-    const TrajectoryPoints & traj_points, const FilterContext & context) const;
+    const CandidateTrajectory & candidate_trajectory, const FilterContext & context) const;
   MetricReport check_steering_rate(
-    const TrajectoryPoints & traj_points, const FilterContext & context) const;
+    const CandidateTrajectory & candidate_trajectory, const FilterContext & context) const;
+  MetricReport check_switch_acceleration(
+    const CandidateTrajectory & candidate_trajectory, const FilterContext & context) const;
 
   using Checker = MetricReport (TrajectoryFeasibilityFilter::*)(
-    const TrajectoryPoints &, const FilterContext &) const;
+    const CandidateTrajectory &, const FilterContext &) const;
 
-  inline static const std::array<Checker, 10> checkers_ = {{
+  inline static const std::array<Checker, 11> checkers_ = {{
     &TrajectoryFeasibilityFilter::check_speed,
     &TrajectoryFeasibilityFilter::check_lanelet_speed_limit,
     &TrajectoryFeasibilityFilter::check_acceleration,
@@ -88,6 +90,7 @@ private:
     &TrajectoryFeasibilityFilter::check_yaw_deviation,
     &TrajectoryFeasibilityFilter::check_steering_angle,
     &TrajectoryFeasibilityFilter::check_steering_rate,
+    &TrajectoryFeasibilityFilter::check_switch_acceleration,
   }};  //!< Array of checker functions
 
   validator::Params::TrajectoryFeasibility params_;  //!< Parameters for this filter
@@ -247,5 +250,23 @@ std::pair<double, bool> is_steering_angle_ok(
  */
 std::pair<double, bool> is_steering_rate_ok(
   const TrajectoryPoints & traj_points, const VehicleInfo & vehicle_info, double max_steering_rate);
+
+/**
+ * @brief Check continuity of near-ego acceleration when the candidate comes from another generator.
+ *
+ * Candidates with the same source prefix, a missing previous selection, and missing ego state are
+ * skipped. The source is the generator name up to the first '_', so SafetyPlanner_Normal and
+ * SafetyPlanner_Cautious are the same source. The check fails when the interpolated trajectory
+ * acceleration at the ego pose is more than `max_switch_accel_delta` above, or more than
+ * `max_switch_decel_delta` below, ego acceleration.
+ *
+ * @param generator_name Name of the candidate's generator. An empty name skips the check.
+ * @return Signed acceleration difference (candidate minus ego, m/s^2) and whether the check passed.
+ *         A skipped check returns `{0.0, true}`.
+ */
+std::pair<double, bool> is_switch_acceleration_ok(
+  const TrajectoryPoints & traj_points, const std::string & generator_name,
+  const FilterContext & context, bool enable, double max_switch_accel_delta,
+  double max_switch_decel_delta);
 }  // namespace autoware::trajectory_validator::plugin::safety
 #endif  // AUTOWARE__TRAJECTORY_VALIDATOR__FILTERS__SAFETY__TRAJECTORY_FEASIBILITY_FILTER_HPP_

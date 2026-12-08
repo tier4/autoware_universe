@@ -17,8 +17,10 @@
 
 #include <tf2/LinearMath/Quaternion.hpp>
 
+#include <geometry_msgs/msg/accel_with_covariance_stamped.hpp>
 #include <nav_msgs/msg/odometry.hpp>
 #include <tf2_geometry_msgs/tf2_geometry_msgs.hpp>
+#include <unique_identifier_msgs/msg/uuid.hpp>
 
 #include <gtest/gtest.h>
 #include <lanelet2_core/LaneletMap.h>
@@ -30,6 +32,7 @@
 #include <cmath>
 #include <limits>
 #include <memory>
+#include <optional>
 #include <vector>
 
 namespace
@@ -188,6 +191,32 @@ nav_msgs::msg::Odometry::SharedPtr create_odometry(
   q.setRPY(0.0, 0.0, yaw);
   odometry->pose.pose.orientation = tf2::toMsg(q);
   return odometry;
+}
+
+geometry_msgs::msg::AccelWithCovarianceStamped::SharedPtr create_acceleration(
+  const double longitudinal_acceleration)
+{
+  auto acceleration = std::make_shared<geometry_msgs::msg::AccelWithCovarianceStamped>();
+  acceleration->accel.accel.linear.x = longitudinal_acceleration;
+  return acceleration;
+}
+
+autoware::trajectory_validator::FilterContext create_switch_context(
+  const double ego_acceleration, const std::optional<std::string> & previous_generator_name)
+{
+  autoware::trajectory_validator::FilterContext context;
+  context.odometry = create_odometry(0.0, 0.0, 0.0, 5.0);
+  context.acceleration = create_acceleration(ego_acceleration);
+  context.previous_selected_generator_name = previous_generator_name;
+  return context;
+}
+
+autoware::trajectory_validator::plugin::TrajectoryPoints create_constant_acceleration_trajectory(
+  const double acceleration)
+{
+  return {
+    create_trajectory_point(0.0, 0.0, 0.0, 5.0, 0.0, 0.0, 0.0, acceleration),
+    create_trajectory_point(1.0, 0.0, 0.0, 5.0, 0.0, 0.2, 0.0, acceleration)};
 }
 }  // namespace
 
@@ -1416,5 +1445,193 @@ TEST(IsSteeringRateOkTest, FalseForDenselySampledStraightToCurveTransition)
 
   EXPECT_FALSE(is_ok);
   EXPECT_GT(max_observed, 1.0);
+}
+
+// --- is_switch_acceleration_ok(...) tests ---
+
+TEST(IsSwitchAccelerationOkTest, TrueWhenNoPreviousGenerator)
+{
+  const auto traj_points = create_constant_acceleration_trajectory(-2.0);
+  const auto context = create_switch_context(0.0, std::nullopt);
+
+  const auto [delta_accel, is_ok] =
+    is_switch_acceleration_ok(traj_points, "MLPlanner_0", context, true, 0.5, 0.5);
+
+  EXPECT_TRUE(is_ok);
+  EXPECT_DOUBLE_EQ(delta_accel, 0.0);
+}
+
+TEST(IsSwitchAccelerationOkTest, TrueWhenGeneratorIsUnchanged)
+{
+  const auto traj_points = create_constant_acceleration_trajectory(-2.0);
+  const auto context = create_switch_context(0.0, "SafetyPlanner_Normal");
+
+  const auto [delta_accel, is_ok] =
+    is_switch_acceleration_ok(traj_points, "SafetyPlanner_Normal", context, true, 0.5, 0.5);
+
+  EXPECT_TRUE(is_ok);
+  EXPECT_DOUBLE_EQ(delta_accel, 0.0);
+}
+
+TEST(IsSwitchAccelerationOkTest, TrueWhenNamesSharePrefixBeforeUnderscore)
+{
+  const auto traj_points = create_constant_acceleration_trajectory(-2.0);
+  const auto context = create_switch_context(0.0, "SafetyPlanner_Normal");
+
+  const auto [delta_accel, is_ok] =
+    is_switch_acceleration_ok(traj_points, "SafetyPlanner_Cautious", context, true, 0.5, 0.5);
+
+  EXPECT_TRUE(is_ok);
+  EXPECT_DOUBLE_EQ(delta_accel, 0.0);
+}
+
+TEST(IsSwitchAccelerationOkTest, FalseWhenCrossSourceDecelerationExceedsDelta)
+{
+  const auto traj_points = create_constant_acceleration_trajectory(-2.0);
+  const auto context = create_switch_context(0.0, "SafetyPlanner_Normal");
+
+  const auto [delta_accel, is_ok] =
+    is_switch_acceleration_ok(traj_points, "MLPlanner_0", context, true, 0.5, 0.5);
+
+  EXPECT_FALSE(is_ok);
+  EXPECT_DOUBLE_EQ(delta_accel, -2.0);
+}
+
+TEST(IsSwitchAccelerationOkTest, FalseWhenCrossSourceAccelerationExceedsDelta)
+{
+  const auto traj_points = create_constant_acceleration_trajectory(2.0);
+  const auto context = create_switch_context(0.0, "SafetyPlanner_Normal");
+
+  const auto [delta_accel, is_ok] =
+    is_switch_acceleration_ok(traj_points, "MLPlanner_0", context, true, 0.5, 0.5);
+
+  EXPECT_FALSE(is_ok);
+  EXPECT_DOUBLE_EQ(delta_accel, 2.0);
+}
+
+TEST(IsSwitchAccelerationOkTest, TrueWhenCrossSourceDeltaIsWithinLimits)
+{
+  const auto traj_points = create_constant_acceleration_trajectory(-0.2);
+  const auto context = create_switch_context(0.0, "SafetyPlanner_Normal");
+
+  const auto [delta_accel, is_ok] =
+    is_switch_acceleration_ok(traj_points, "MLPlanner_0", context, true, 0.5, 0.5);
+
+  EXPECT_TRUE(is_ok);
+  EXPECT_NEAR(delta_accel, -0.2, 1e-5);
+}
+
+TEST(IsSwitchAccelerationOkTest, TrueWhenEgoAccelerationIsMissing)
+{
+  const auto traj_points = create_constant_acceleration_trajectory(-2.0);
+  FilterContext context;
+  context.odometry = create_odometry(0.0, 0.0, 0.0, 5.0);
+  context.previous_selected_generator_name = "SafetyPlanner_Normal";
+
+  const auto [delta_accel, is_ok] =
+    is_switch_acceleration_ok(traj_points, "MLPlanner_0", context, true, 0.5, 0.5);
+
+  EXPECT_TRUE(is_ok);
+  EXPECT_DOUBLE_EQ(delta_accel, 0.0);
+}
+
+TEST(IsSwitchAccelerationOkTest, TrueWhenGeneratorNameIsEmpty)
+{
+  const auto traj_points = create_constant_acceleration_trajectory(-2.0);
+  const auto context = create_switch_context(0.0, "SafetyPlanner_Normal");
+
+  const auto [delta_accel, is_ok] =
+    is_switch_acceleration_ok(traj_points, "", context, true, 0.5, 0.5);
+
+  EXPECT_TRUE(is_ok);
+  EXPECT_DOUBLE_EQ(delta_accel, 0.0);
+}
+
+TEST(IsSwitchAccelerationOkTest, TrueWhenCheckIsDisabled)
+{
+  const auto traj_points = create_constant_acceleration_trajectory(-2.0);
+  const auto context = create_switch_context(0.0, "SafetyPlanner_Normal");
+
+  const auto [delta_accel, is_ok] =
+    is_switch_acceleration_ok(traj_points, "MLPlanner_0", context, false, 0.5, 0.5);
+
+  EXPECT_TRUE(is_ok);
+  EXPECT_DOUBLE_EQ(delta_accel, 0.0);
+}
+
+TEST(TrajectoryFeasibilityFilterTest, HighCautionWhenSwitchAccelerationExceedsDelta)
+{
+  VehicleInfo vehicle_info;
+  vehicle_info.wheel_base_m = 2.5;
+
+  TrajectoryFeasibilityFilter filter;
+  validator::Params params;
+  params.trajectory_feasibility.max_speed = 20.0;
+  params.trajectory_feasibility.max_acceleration = 5.0;
+  params.trajectory_feasibility.max_deceleration = 5.0;
+  params.trajectory_feasibility.max_steering_angle = 1.0;
+  params.trajectory_feasibility.max_steering_rate = 1.0;
+  params.trajectory_feasibility.switch_acceleration.enable = true;
+  params.trajectory_feasibility.switch_acceleration.max_switch_accel_delta = 0.5;
+  params.trajectory_feasibility.switch_acceleration.max_switch_decel_delta = 0.5;
+  filter.update_parameters(params);
+  filter.set_vehicle_info(vehicle_info);
+
+  unique_identifier_msgs::msg::UUID generator_id;
+  generator_id.uuid.front() = 2;
+
+  CandidateTrajectory candidate_trajectory;
+  candidate_trajectory.generator_id = generator_id;
+  candidate_trajectory.points = create_constant_acceleration_trajectory(-2.0);
+  auto context = create_switch_context(0.0, "SafetyPlanner_Normal");
+  context.generator_names.emplace(generator_id.uuid, "MLPlanner_0");
+  const auto result = filter.is_feasible(candidate_trajectory, context);
+
+  ASSERT_TRUE(result.has_value());
+  const auto metric = std::find_if(
+    result->metrics.begin(), result->metrics.end(),
+    [](const auto & report) { return report.metric_name == "switch_acceleration"; });
+  ASSERT_NE(metric, result->metrics.end());
+  EXPECT_DOUBLE_EQ(metric->metric_value, -2.0);
+  EXPECT_EQ(metric->risk.level, RiskLevel::HIGH_CAUTION);
+  EXPECT_EQ(worst_risk_level(result->metrics), RiskLevel::HIGH_CAUTION);
+  EXPECT_TRUE(is_feasible(worst_risk_level(result->metrics)));
+}
+
+TEST(TrajectoryFeasibilityFilterTest, SafeWhenGeneratorIdIsMissingFromNames)
+{
+  VehicleInfo vehicle_info;
+  vehicle_info.wheel_base_m = 2.5;
+
+  TrajectoryFeasibilityFilter filter;
+  validator::Params params;
+  params.trajectory_feasibility.max_speed = 20.0;
+  params.trajectory_feasibility.max_acceleration = 5.0;
+  params.trajectory_feasibility.max_deceleration = 5.0;
+  params.trajectory_feasibility.max_steering_angle = 1.0;
+  params.trajectory_feasibility.max_steering_rate = 1.0;
+  params.trajectory_feasibility.switch_acceleration.enable = true;
+  params.trajectory_feasibility.switch_acceleration.max_switch_accel_delta = 0.5;
+  params.trajectory_feasibility.switch_acceleration.max_switch_decel_delta = 0.5;
+  filter.update_parameters(params);
+  filter.set_vehicle_info(vehicle_info);
+
+  unique_identifier_msgs::msg::UUID generator_id;
+  generator_id.uuid.front() = 2;
+
+  CandidateTrajectory candidate_trajectory;
+  candidate_trajectory.generator_id = generator_id;
+  candidate_trajectory.points = create_constant_acceleration_trajectory(-2.0);
+  const auto context = create_switch_context(0.0, "SafetyPlanner_Normal");
+  const auto result = filter.is_feasible(candidate_trajectory, context);
+
+  ASSERT_TRUE(result.has_value());
+  const auto metric = std::find_if(
+    result->metrics.begin(), result->metrics.end(),
+    [](const auto & report) { return report.metric_name == "switch_acceleration"; });
+  ASSERT_NE(metric, result->metrics.end());
+  EXPECT_DOUBLE_EQ(metric->metric_value, 0.0);
+  EXPECT_EQ(metric->risk.level, RiskLevel::SAFE);
+  EXPECT_EQ(worst_risk_level(result->metrics), RiskLevel::SAFE);
 }
 }  // namespace autoware::trajectory_validator::plugin::safety::testing

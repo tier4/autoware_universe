@@ -122,6 +122,10 @@
       speed_limit_tolerance: # linearly interpolated by the lanelet speed limit, clamped at both ends
         speed_limits_kmph: [10.0, 20.0, 30.0, 40.0] # km/h
         tolerances_kmph: [1.0, 2.0, 3.0, 5.0] # km/h
+      switch_acceleration: # cross-generator continuity vs ego acceleration
+        enable: true
+        max_switch_accel_delta: 1.0 # m/s^2, candidate more positive than ego
+        max_switch_decel_delta: 0.5 # m/s^2, candidate more negative than ego
 
     crosswalk:
       object_types: ["pedestrian", "bicycle"]

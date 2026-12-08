@@ -14,9 +14,11 @@
 
 #include "autoware/trajectory_selector/trajectory_selector_node.hpp"
 
+#include <autoware/trajectory_adapter/trajectory_adapter.hpp>
 #include <autoware_utils_uuid/uuid_helper.hpp>
 #include <rclcpp/node_interfaces/node_parameters_interface.hpp>
 
+#include <algorithm>
 #include <memory>
 #include <string>
 #include <unordered_map>
@@ -153,6 +155,7 @@ TrajectorySelectorNode::take_validator_data()
   context.segmented_pointcloud = sub_segmented_pointcloud_.take_data();
 
   context.lanelet_map = lanelet_map_ptr_;
+  context.previous_selected_generator_name = previous_selected_generator_name_;
   if (!context.lanelet_map) {
     return tl::make_unexpected("Lanelet map is not available");
   }
@@ -245,14 +248,34 @@ void TrajectorySelectorNode::process_trajectories()
   if (concatenated_trajectories.candidate_trajectories.empty()) {
     RCLCPP_WARN_THROTTLE(
       get_logger(), *get_clock(), 1000, "No concatenated trajectories received yet");
+    previous_selected_generator_name_ = std::nullopt;
     return;
   }
 
   pub_concatenated_trajectories_->publish(concatenated_trajectories);
 
+  using trajectory_validator::generator_source_name;
+  // check if prev generator is present in current candidates
+  if (previous_selected_generator_name_) {
+    const auto it = std::find_if(
+      concatenated_trajectories.generator_info.begin(),
+      concatenated_trajectories.generator_info.end(), [&](const auto & generator_info) {
+        return generator_source_name(generator_info.generator_name.data) ==
+               *previous_selected_generator_name_;
+      });
+    if (it == concatenated_trajectories.generator_info.end()) {
+      previous_selected_generator_name_ = std::nullopt;
+      RCLCPP_WARN_THROTTLE(
+        get_logger(), *get_clock(), 1000,
+        "Previous generator not found in current candidates, resetting previous selected generator "
+        "name");
+    }
+  }
+
   auto context_opt = take_validator_data();
   if (!context_opt) {
     RCLCPP_ERROR_THROTTLE(get_logger(), *get_clock(), 2000, "%s", context_opt.error().c_str());
+    previous_selected_generator_name_ = std::nullopt;
     return;
   }
 
@@ -271,13 +294,23 @@ void TrajectorySelectorNode::process_trajectories()
   pub_scored_trajectories_->publish(scored_trajectories);
 
   const auto adapted_trajectory = adapter_ptr_->get_trajectory(scored_trajectories);
-  if (!adapted_trajectory) return;
+  if (!adapted_trajectory) {
+    previous_selected_generator_name_ = std::nullopt;
+    return;
+  }
 
   pub_trajectory_->publish(adapted_trajectory->trajectory);
 
   auto turn_indicators = adapted_trajectory->turn_indicators;
   turn_indicators.stamp = now();
   pub_turn_indicators_->publish(turn_indicators);
+
+  // An empty name or the adapter's missing-generator fallback must not become the previous
+  // source, or every later candidate would look like a cross-source switch.
+  const auto & selected_name = adapted_trajectory->best_generator_name;
+  if (!selected_name.empty() && selected_name != trajectory_adapter::missing_generator_name) {
+    previous_selected_generator_name_ = generator_source_name(selected_name);
+  }
 }
 
 void TrajectorySelectorNode::update_parameters()
