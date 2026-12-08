@@ -15,6 +15,7 @@
 #include "autoware/trajectory_validator/filters/safety/uncrossable_boundary_departure.hpp"
 
 #include <memory>
+#include <stdexcept>
 #include <string>
 #include <utility>
 #include <vector>
@@ -30,8 +31,12 @@ UncrossableBoundaryDepartureFilter::result_t UncrossableBoundaryDepartureFilter:
   }
 
   if (!checker_) {
-    checker_ = std::make_unique<boundary_departure_checker::UncrossableBoundaryChecker>(
-      context.lanelet_map, params_, *vehicle_info_ptr_);
+    try {
+      checker_ = std::make_unique<boundary_departure_checker::UncrossableBoundaryChecker>(
+        context.lanelet_map, params_, *vehicle_info_ptr_);
+    } catch (const std::invalid_argument & e) {
+      return tl::make_unexpected(std::string(e.what()));
+    }
   }
 
   boundary_departure_checker::EgoDynamicState ego_state;
@@ -95,8 +100,20 @@ void UncrossableBoundaryDepartureFilter::update_parameters(const validator::Para
   params_.enable_developer_marker = params.boundary_departure.enable_developer_marker;
   params_.boundary_types_to_detect = params.boundary_departure.boundary_types;
 
+  const auto & low_boundary = params.boundary_departure.low_boundary;
+  params_.low_boundary.height_threshold_m = low_boundary.height_threshold_m;
+  params_.low_boundary.footprint_offset.front_m = low_boundary.footprint_offset.front_m;
+  params_.low_boundary.footprint_offset.rear_m = low_boundary.footprint_offset.rear_m;
+  params_.low_boundary.footprint_offset.left_m = low_boundary.footprint_offset.left_m;
+  params_.low_boundary.footprint_offset.right_m = low_boundary.footprint_offset.right_m;
+
   if (checker_) {
-    checker_->update_parameters(params_);
+    try {
+      checker_->update_parameters(params_);
+    } catch (const std::invalid_argument &) {
+      // is_feasible() creates the checker again and reports the error for each trajectory.
+      checker_.reset();
+    }
   }
 }
 

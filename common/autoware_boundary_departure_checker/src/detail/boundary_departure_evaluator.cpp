@@ -37,6 +37,7 @@ BoundaryDepartureEvaluator::BoundaryDepartureEvaluator(
 
 std::optional<Side<std::optional<DeparturePointPair>>> BoundaryDepartureEvaluator::evaluate(
   const TrajectoryPoints & predicted_traj, const FootprintSideSegmentsArray & footprints_sides,
+  const FootprintSideSegmentsArray & low_boundary_footprints_sides,
   const EgoDynamicState & ego_state) const
 {
   if (predicted_traj.empty() || rtree_.empty()) {
@@ -52,7 +53,8 @@ std::optional<Side<std::optional<DeparturePointPair>>> BoundaryDepartureEvaluato
 
   const auto projections_to_bound =
     boundary_segment_finder::get_closest_boundary_segments_from_side(
-      predicted_traj, boundary_segments, footprints_sides);
+      predicted_traj, boundary_segments, footprints_sides, low_boundary_footprints_sides,
+      param_.low_boundary.height_threshold_m);
 
   return severity_evaluator::evaluate_projections_severity(
     projections_to_bound, param_, ego_state, vehicle_info_);
