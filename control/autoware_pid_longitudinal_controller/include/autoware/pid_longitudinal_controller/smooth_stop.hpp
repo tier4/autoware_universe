@@ -39,8 +39,9 @@ public:
    * @brief initialize the state of the smooth stop
    * @param [in] pred_vel_in_target predicted ego velocity when the stop command will be executed
    * @param [in] pred_stop_dist predicted stop distance when the stop command will be executed
+   * @param [in] now current time of the controller's clock
    */
-  void init(const double pred_vel_in_target, const double pred_stop_dist);
+  void init(const double pred_vel_in_target, const double pred_stop_dist, const rclcpp::Time & now);
 
   /**
    * @brief set the parameters of this smooth stop
@@ -65,7 +66,8 @@ public:
   /**
    * @brief predict time when car stops by fitting some latest observed velocity history
    *        with linear function (v = at + b)
-   * @param [in] vel_hist history of previous ego velocities as (rclcpp::Time, double[m/s]) pairs
+   * @param [in] vel_hist history of ego velocities as (rclcpp::Time, double[m/s]) pairs, the latest
+   *             sample being the current one
    * @throw std::runtime_error if parameters have not been set
    */
   std::experimental::optional<double> calcTimeToStop(
@@ -80,9 +82,10 @@ public:
    * @param [in] stop_dist distance left to travel before stopping [m]
    * @param [in] current_vel current velocity of ego [m/s]
    * @param [in] current_acc current acceleration of ego [m/s²]
-   * @param [in] vel_hist history of previous ego velocities as (rclcpp::Time, double[m/s]) pairs
+   * @param [in] vel_hist history of ego velocities as (rclcpp::Time, double[m/s]) pairs, the latest
+   *             sample being the current one, whose time is the current time
    * @param [in] delay_time assumed time delay when the stop command will actually be executed
-   * @throw std::runtime_error if parameters have not been set
+   * @throw std::runtime_error if parameters have not been set or vel_hist is empty
    */
   double calculate(
     const double stop_dist, const double current_vel, const double current_acc,

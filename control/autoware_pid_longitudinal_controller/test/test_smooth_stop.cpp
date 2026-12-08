@@ -23,8 +23,8 @@ TEST(TestSmoothStop, calculate_stopping_acceleration)
 {
   using ::autoware::motion::control::pid_longitudinal_controller::DebugValues;
   using ::autoware::motion::control::pid_longitudinal_controller::SmoothStop;
-  using rclcpp::Duration;
   using rclcpp::Time;
+  using VelocityHistory = std::vector<std::pair<Time, double>>;
 
   const double max_strong_acc = -0.5;
   const double min_strong_acc = -1.0;
@@ -50,20 +50,25 @@ TEST(TestSmoothStop, calculate_stopping_acceleration)
     max_strong_acc, min_strong_acc, weak_acc, weak_stop_acc, strong_stop_acc, max_fast_vel,
     min_running_vel, min_running_acc, weak_stop_time, weak_stop_dist, strong_stop_dist);
 
+  // Cannot calculate without the current velocity sample
+  EXPECT_THROW(ss.calculate(0.0, 0.0, 0.0, {}, delay_time, debug_values), std::runtime_error);
+
   double vel_in_target;
   double stop_dist;
   double current_vel;
   double current_acc = 0.0;
-  const Time now = rclcpp::Clock{RCL_ROS_TIME}.now();
-  const std::vector<std::pair<Time, double>> velocity_history = {
-    {now - Duration(3, 0), 3.0}, {now - Duration(2, 0), 2.0}, {now - Duration(1, 0), 1.0}};
+  Time now(0, 0, RCL_ROS_TIME);
+  // calculate() reads the current time from the latest velocity sample, so every call below gets a
+  // history whose only sample is the current one, which is enough to exercise every branch.
+  VelocityHistory velocity_history;
   double accel;
 
   // strong stop when the stop distance is below the threshold
   vel_in_target = 5.0;
   stop_dist = strong_stop_dist - 0.1;
   current_vel = 2.0;
-  ss.init(vel_in_target, stop_dist);
+  ss.init(vel_in_target, stop_dist, now);
+  velocity_history = {{now, current_vel}};
   accel =
     ss.calculate(stop_dist, current_vel, current_acc, velocity_history, delay_time, debug_values);
   EXPECT_EQ(accel, strong_stop_acc);
@@ -72,27 +77,29 @@ TEST(TestSmoothStop, calculate_stopping_acceleration)
   // weak stop when the stop distance is below the threshold (but not bellow the strong_stop_dist)
   stop_dist = weak_stop_dist - 0.1;
   current_vel = 2.0;
-  ss.init(vel_in_target, stop_dist);
+  ss.init(vel_in_target, stop_dist, now);
+  velocity_history = {{now, current_vel}};
   accel =
     ss.calculate(stop_dist, current_vel, current_acc, velocity_history, delay_time, debug_values);
   EXPECT_EQ(accel, weak_stop_acc);
   EXPECT_EQ(debug_values.getValue(DebugValues::TYPE::SMOOTH_STOP_MODE), 2);
 
   // if not running, weak accel for 0.5 seconds after the previous init or previous weak_acc
-  rclcpp::Rate rate_quart(1.0 / 0.25);
-  rclcpp::Rate rate_half(1.0 / 0.5);
   stop_dist = 0.0;
   current_vel = 0.0;
+  velocity_history = {{now, current_vel}};
   accel =
     ss.calculate(stop_dist, current_vel, current_acc, velocity_history, delay_time, debug_values);
   EXPECT_EQ(accel, weak_acc);
   EXPECT_EQ(debug_values.getValue(DebugValues::TYPE::SMOOTH_STOP_MODE), 1);
-  rate_quart.sleep();
+  now = now + std::chrono::milliseconds(250);
+  velocity_history = {{now, current_vel}};
   accel =
     ss.calculate(stop_dist, current_vel, current_acc, velocity_history, delay_time, debug_values);
   EXPECT_EQ(accel, weak_acc);
   EXPECT_EQ(debug_values.getValue(DebugValues::TYPE::SMOOTH_STOP_MODE), 1);
-  rate_half.sleep();
+  now = now + std::chrono::milliseconds(500);
+  velocity_history = {{now, current_vel}};
   accel =
     ss.calculate(stop_dist, current_vel, current_acc, velocity_history, delay_time, debug_values);
   EXPECT_NE(accel, weak_acc);
@@ -109,24 +116,42 @@ TEST(TestSmoothStop, calculate_stopping_acceleration)
   stop_dist = 1.0;
   current_vel = 1.0;
   vel_in_target = 1.0;
-  ss.init(vel_in_target, stop_dist);
+  ss.init(vel_in_target, stop_dist, now);
+  velocity_history = {{now, current_vel}};
   accel =
     ss.calculate(stop_dist, current_vel, current_acc, velocity_history, delay_time, debug_values);
   EXPECT_EQ(accel, max_strong_acc);
   EXPECT_EQ(debug_values.getValue(DebugValues::TYPE::SMOOTH_STOP_MODE), 0);
 
   vel_in_target = std::sqrt(2.0);
-  ss.init(vel_in_target, stop_dist);
+  ss.init(vel_in_target, stop_dist, now);
   accel =
     ss.calculate(stop_dist, current_vel, current_acc, velocity_history, delay_time, debug_values);
   EXPECT_EQ(accel, min_strong_acc);
   EXPECT_EQ(debug_values.getValue(DebugValues::TYPE::SMOOTH_STOP_MODE), 0);
 
   for (double vel_in_target = 1.1; vel_in_target < std::sqrt(2.0); vel_in_target += 0.1) {
-    ss.init(vel_in_target, stop_dist);
+    ss.init(vel_in_target, stop_dist, now);
     accel =
       ss.calculate(stop_dist, current_vel, current_acc, velocity_history, delay_time, debug_values);
     EXPECT_GT(accel, min_strong_acc);
     EXPECT_LT(accel, max_strong_acc);
   }
+
+  // below max_fast_vel the velocity history decides: weak acc when its fit predicts a stop within
+  // weak_stop_time + delay, strong acc otherwise
+  vel_in_target = 1.0;
+  current_vel = 0.3;
+  ss.init(vel_in_target, stop_dist, now);
+  velocity_history = {{now - std::chrono::milliseconds(100), 0.4}, {now, current_vel}};
+  accel =
+    ss.calculate(stop_dist, current_vel, current_acc, velocity_history, delay_time, debug_values);
+  EXPECT_EQ(accel, weak_acc);
+  EXPECT_EQ(debug_values.getValue(DebugValues::TYPE::SMOOTH_STOP_MODE), 1);
+
+  velocity_history = {{now - std::chrono::milliseconds(100), 0.31}, {now, current_vel}};
+  accel =
+    ss.calculate(stop_dist, current_vel, current_acc, velocity_history, delay_time, debug_values);
+  EXPECT_EQ(accel, max_strong_acc);
+  EXPECT_EQ(debug_values.getValue(DebugValues::TYPE::SMOOTH_STOP_MODE), 0);
 }
