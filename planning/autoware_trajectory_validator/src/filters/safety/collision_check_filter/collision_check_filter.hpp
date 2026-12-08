@@ -18,6 +18,7 @@
 #include "autoware/trajectory_validator/validator_interface.hpp"
 #include "parameter.hpp"
 #include "reporter.hpp"
+#include "road_following.hpp"
 #include "stop_tracker.hpp"
 #include "trajectory_utils.hpp"
 #include "types.hpp"
@@ -45,6 +46,11 @@ private:
   // Retained across is_feasible() calls so object trajectories are reused within one perception
   // frame; invalidated via update() when the PredictedObjects timestamp changes.
   trajectory::ObjectTrajectoryCache object_trajectory_cache_;
+
+  RoadFollowingParams road_following_params_;
+  // Keeps the lane chains of the last route and map. update() builds them again only for a new
+  // route or a new map.
+  road_following::RoadFollowingChecker road_following_checker_;
 
   std::vector<MetricReport> generate_metric_reports(
     const DracArtifact & drac_artifact, const RssArtifact & rss_artifact) const;

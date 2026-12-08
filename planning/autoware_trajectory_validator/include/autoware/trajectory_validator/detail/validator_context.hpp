@@ -25,6 +25,7 @@
 #include <sensor_msgs/msg/point_cloud2.hpp>
 
 #include <lanelet2_core/LaneletMap.h>
+#include <lanelet2_routing/Forward.h>
 
 #include <array>
 #include <cstdint>
@@ -42,6 +43,7 @@ struct ValidatorContext
   nav_msgs::msg::Odometry::ConstSharedPtr odometry;
   geometry_msgs::msg::AccelWithCovarianceStamped::ConstSharedPtr acceleration;
   std::shared_ptr<lanelet::LaneletMap> lanelet_map;
+  lanelet::routing::RoutingGraphConstPtr routing_graph;  // built with lanelet_map
   autoware_perception_msgs::msg::PredictedObjects::ConstSharedPtr predicted_objects;
   autoware_perception_msgs::msg::PredictedObjects::ConstSharedPtr neural_network_predicted_objects;
   autoware_perception_msgs::msg::TrafficLightGroupArray::ConstSharedPtr traffic_light_signals;
