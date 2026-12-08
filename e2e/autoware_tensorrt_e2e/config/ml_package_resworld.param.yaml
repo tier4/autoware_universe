@@ -13,6 +13,10 @@
     sensor_inputs: ["bev_feature"]
     enable_context_inputs: true
     recorded_ego_dynamics: true
+    # The training convention the node feeds: "derived-v10", "derived-v12", "derived-v13"
+    # (the producer's derived data: latest ego samples at or before the planning stamp) or
+    # "scene-v1" (public Scene windows: vehicle lanes only, speed limit km/h / 3.6, ego
+    # shape from vehicle_info, ego dynamics interpolated at the planning stamp).
     derived_contract: "derived-v10"
     # When the plan starts: "cloud_stamp" (every input at the cloud stamp) or
     # "planning_time" (at the newest odometry; the graph then reads sensor_latency).

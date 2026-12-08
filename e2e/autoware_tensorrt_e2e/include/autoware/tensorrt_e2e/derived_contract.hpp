@@ -41,9 +41,13 @@ namespace autoware::tensorrt_e2e
  * and ego_shape is the vehicle's vehicle_info.param.yaml (wheel base; front overhang + wheel
  * base + rear overhang; left overhang + wheel tread + right overhang). So a derived-v13 model
  * is fed this vehicle's vehicle_info, not the training table (ego_shape_from_training_table).
+ *
+ * scene-v1 (models trained on public Scene windows) is fed vehicle_info as well, the map of
+ * MapConversionOptions::scene_v1 (vehicle lanes only; the speed limit as km/h / 3.6), and
+ * the ego dynamics T4Scene records them (interpolated_ego_dynamics).
  */
-inline constexpr std::array<std::string_view, 3> DERIVED_CONTRACTS{
-  "derived-v10", "derived-v12", "derived-v13"};
+inline constexpr std::array<std::string_view, 4> DERIVED_CONTRACTS{
+  "derived-v10", "derived-v12", "derived-v13", "scene-v1"};
 
 inline bool feeds_derived_contract(std::string_view contract)
 {
@@ -65,7 +69,18 @@ inline bool ego_shape_from_training_table(std::string_view contract)
   return contract == "derived-v10" || contract == "derived-v12";
 }
 
-//! The conventions as a message lists them: 'derived-v10', 'derived-v12', 'derived-v13'.
+/**
+ * @brief Whether a model of ``contract`` learned its ego dynamics from the Scene rows: the
+ * twist interpolated at the planning stamp, the acceleration and steering interpolated or
+ * held by T4Scene's rule (TimestampedBuffer::interpolate_or_hold), and no VelocityReport or
+ * heading_rate fallback. The derived-v* contracts read the latest sample at or before it.
+ */
+inline bool interpolated_ego_dynamics(std::string_view contract)
+{
+  return contract == "scene-v1";
+}
+
+//! The conventions as a message lists them: 'derived-v10', ..., 'scene-v1'.
 inline std::string derived_contracts_text()
 {
   std::string text;

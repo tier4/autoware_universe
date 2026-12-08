@@ -21,6 +21,11 @@
 #include <openssl/evp.h>
 #include <sstream>
 #include <stdexcept>
+#include <string>
+#include <sys/stat.h>
+#include <cstdio>
+#include <cstdlib>
+#include <unistd.h>
 namespace autoware::tensorrt_e2e {
 inline std::string file_sha256(const std::filesystem::path &path) {
   std::ifstream input(path, std::ios::binary);
@@ -36,7 +41,7 @@ inline std::string file_sha256(const std::filesystem::path &path) {
       throw std::runtime_error("Cannot hash file");
   }
   if (!input.eof())
-    throw std::runtime_error("File read failed");
+    throw std::runtime_error("File read failed: " + path.string());
   std::array<unsigned char, EVP_MAX_MD_SIZE> digest;
   unsigned int length = 0;
   if (EVP_DigestFinal_ex(ctx.get(), digest.data(), &length) != 1)
@@ -47,6 +52,55 @@ inline std::string file_sha256(const std::filesystem::path &path) {
            << static_cast<int>(digest[i]);
   return output.str();
 }
+// Mode of an ordinary create (0666 & ~umask), so a published file is what a plain open(O_CREAT)
+// would give; mkstemp makes 0600. umask() is process-wide and not thread-safe (we are
+// multithreaded), so the mask is read from /proc/self/status; 0600 if that is unavailable.
+inline mode_t create_mode_from_umask()
+{
+  std::ifstream status("/proc/self/status");
+  for (std::string line; std::getline(status, line);) {
+    if (line.rfind("Umask:", 0) == 0) {
+      return 0666 & ~static_cast<mode_t>(std::strtoul(line.c_str() + 6, nullptr, 8));
+    }
+  }
+  return 0600;
+}
+
+// Publishes `size` bytes at `path` so that readers and concurrent writers see one complete
+// file: written to a uniquely named file (mkstemp) in the same directory, flushed to disk,
+// then renamed over `path`, which is atomic on POSIX file systems.
+inline void publish_file_atomically(const std::filesystem::path &path,
+                                    const char *data, std::size_t size) {
+  std::string pattern = path.string() + ".XXXXXX";
+  const int fd = mkstemp(pattern.data());
+  if (fd < 0)
+    throw std::runtime_error("Cannot create a temporary file for: " +
+                             path.string());
+  const std::filesystem::path temporary = pattern;
+  std::size_t written = 0;
+  bool ok = true;
+  while (ok && written < size) {
+    const ssize_t count = ::write(fd, data + written, size - written);
+    ok = count > 0;
+    if (ok)
+      written += static_cast<std::size_t>(count);
+  }
+  ok = ok && fchmod(fd, create_mode_from_umask()) == 0;
+  ok = ok && fsync(fd) == 0;
+  ok = (close(fd) == 0) && ok;
+  if (!ok) {
+    std::filesystem::remove(temporary);
+    throw std::runtime_error("Cannot write: " + temporary.string());
+  }
+  std::error_code error;
+  std::filesystem::rename(temporary, path, error);
+  if (error) {
+    std::filesystem::remove(temporary);
+    throw std::runtime_error("Cannot publish " + path.string() + ": " +
+                             error.message());
+  }
+}
+
 inline bool engine_identity_matches(const std::string &onnx,
                                     const std::string &engine,
                                     const std::string &precision = "default") {
@@ -61,14 +115,8 @@ inline bool engine_identity_matches(const std::string &onnx,
 inline void record_engine_identity(const std::string &onnx,
                                    const std::string &engine,
                                    const std::string &precision = "default") {
-  const std::string temporary = engine + ".identity.tmp";
-  std::ofstream output(temporary);
-  output << file_sha256(onnx) << "\n"
-         << file_sha256(engine) << "\n"
-         << precision << "\n";
-  output.close();
-  if (!output)
-    throw std::runtime_error("Cannot write engine identity: " + temporary);
-  std::filesystem::rename(temporary, engine + ".identity");
+  const std::string content =
+      file_sha256(onnx) + "\n" + file_sha256(engine) + "\n" + precision + "\n";
+  publish_file_atomically(engine + ".identity", content.data(), content.size());
 }
 } // namespace autoware::tensorrt_e2e
