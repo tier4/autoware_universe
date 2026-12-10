@@ -1,0 +1,119 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Model parameters for autoware_qcnet",
+  "type": "object",
+  "definitions": {
+    "ml_package_qcnet": {
+      "type": "object",
+      "properties": {
+        "model_params": {
+          "type": "object",
+          "properties": {
+            "onnx_path": {
+              "type": "string",
+              "description": "Path to the exported QCNet ONNX file.",
+              "default": "$(var model_path)/qcnet.onnx",
+              "pattern": "\\.onnx$"
+            },
+            "engine_path": {
+              "type": "string",
+              "description": "Path of the TensorRT engine cache. Empty: `onnx_path` with the extension replaced by `.engine`.",
+              "default": ""
+            },
+            "streaming": {
+              "type": "boolean",
+              "description": "Run the streaming graphs (map / step / decoder) instead of the full-window graph: past history encodings and the map encoding are cached between messages and only the newest step is encoded.",
+              "default": false
+            },
+            "map_onnx_path": {
+              "type": "string",
+              "description": "Path to the streaming map graph (map polygons -> map encoding). Its engine is cached next to it.",
+              "default": "$(var model_path)/qcnet_map.onnx",
+              "pattern": "\\.onnx$"
+            },
+            "step_onnx_path": {
+              "type": "string",
+              "description": "Path to the streaming step graph (newest history step -> agent caches). Its engine is cached next to it.",
+              "default": "$(var model_path)/qcnet_step.onnx",
+              "pattern": "\\.onnx$"
+            },
+            "decoder_onnx_path": {
+              "type": "string",
+              "description": "Path to the streaming decoder graph (agent caches -> trajectories). Its engine is cached next to it.",
+              "default": "$(var model_path)/qcnet_decoder.onnx",
+              "pattern": "\\.onnx$"
+            },
+            "trt_precision": {
+              "type": "string",
+              "description": "TensorRT precision. Only fp32 is accurate for this model.",
+              "default": "fp32",
+              "enum": ["fp32", "fp16"]
+            },
+            "workspace_size": {
+              "type": "integer",
+              "description": "TensorRT workspace of 2^workspace_size bytes.",
+              "default": 32,
+              "minimum": 20,
+              "maximum": 40
+            },
+            "num_historical_steps": {
+              "type": "integer",
+              "description": "History steps fed to the network.",
+              "default": 50,
+              "minimum": 2
+            },
+            "num_future_steps": {
+              "type": "integer",
+              "description": "Predicted steps per mode.",
+              "default": 60,
+              "minimum": 1
+            },
+            "num_modes": {
+              "type": "integer",
+              "description": "Predicted trajectories per target.",
+              "default": 6,
+              "minimum": 1
+            },
+            "time_step": {
+              "type": "number",
+              "description": "Time [s] between consecutive steps.",
+              "default": 0.1,
+              "exclusiveMinimum": 0.0
+            }
+          },
+          "required": [
+            "onnx_path",
+            "engine_path",
+            "streaming",
+            "map_onnx_path",
+            "step_onnx_path",
+            "decoder_onnx_path",
+            "trt_precision",
+            "workspace_size",
+            "num_historical_steps",
+            "num_future_steps",
+            "num_modes",
+            "time_step"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": ["model_params"],
+      "additionalProperties": false
+    }
+  },
+  "properties": {
+    "/**": {
+      "type": "object",
+      "properties": {
+        "ros__parameters": {
+          "$ref": "#/definitions/ml_package_qcnet"
+        }
+      },
+      "required": ["ros__parameters"],
+      "additionalProperties": false
+    }
+  },
+  "required": ["/**"],
+  "additionalProperties": false
+}

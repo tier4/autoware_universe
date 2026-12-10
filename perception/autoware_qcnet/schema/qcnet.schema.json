@@ -1,0 +1,167 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Parameters for autoware_qcnet",
+  "type": "object",
+  "definitions": {
+    "qcnet": {
+      "type": "object",
+      "properties": {
+        "profile": {
+          "type": "object",
+          "description": "TensorRT optimization profile. Device memory is reserved for the maximum sizes and grows with the square of the agents' maximum.",
+          "properties": {
+            "num_agents": {
+              "type": "array",
+              "description": "[min, opt, max] number of agents (ego included) fed to the network; beyond the maximum the nearest ones are kept.",
+              "items": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "minItems": 3,
+              "maxItems": 3,
+              "default": [1, 64, 128]
+            },
+            "num_polygons": {
+              "type": "array",
+              "description": "[min, opt, max] number of map polygons; beyond the maximum the nearest ones are kept.",
+              "items": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "minItems": 3,
+              "maxItems": 3,
+              "default": [1, 128, 256]
+            },
+            "num_points": {
+              "type": "array",
+              "description": "[min, opt, max] number of points per polygon; longer polygons are truncated to the maximum.",
+              "items": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "minItems": 3,
+              "maxItems": 3,
+              "default": [1, 48, 64]
+            }
+          },
+          "required": ["num_agents", "num_polygons", "num_points"],
+          "additionalProperties": false
+        },
+        "preprocess": {
+          "type": "object",
+          "properties": {
+            "max_interpolation_gap": {
+              "type": "number",
+              "description": "Longest gap [s] between two observations that is bridged by interpolation.",
+              "default": 0.5,
+              "minimum": 0.0
+            },
+            "interpolation_tolerance": {
+              "type": "number",
+              "description": "A history step within this distance [s] of an observation copies it.",
+              "default": 0.05,
+              "minimum": 0.0
+            },
+            "history_timeout": {
+              "type": "number",
+              "description": "Objects unobserved for longer than this [s] are forgotten.",
+              "default": 1.0,
+              "minimum": 0.0
+            },
+            "map_radius": {
+              "type": "number",
+              "description": "Map polygons with a boundary point within this distance [m] of the ego are used.",
+              "default": 150.0,
+              "exclusiveMinimum": 0.0
+            },
+            "lane_point_spacing": {
+              "type": "number",
+              "description": "Resampling spacing [m] of lane boundaries.",
+              "default": 2.0,
+              "exclusiveMinimum": 0.0
+            },
+            "max_lane_length": {
+              "type": "number",
+              "description": "Lanes longer than this [m] are split into chained pieces.",
+              "default": 30.0,
+              "exclusiveMinimum": 0.0
+            },
+            "heading_min_speed": {
+              "type": "number",
+              "description": "Velocities slower than this [m/s] never decide an object's heading: a SIGN_UNKNOWN heading is not flipped and an UNAVAILABLE one keeps its previous value.",
+              "default": 0.5,
+              "minimum": 0.0
+            },
+            "heading_flip_hold_time": {
+              "type": "number",
+              "description": "A SIGN_UNKNOWN heading is flipped after the object has moved backwards along it faster than heading_min_speed for this long [s].",
+              "default": 0.3,
+              "minimum": 0.0
+            }
+          },
+          "required": [
+            "max_interpolation_gap",
+            "interpolation_tolerance",
+            "history_timeout",
+            "map_radius",
+            "lane_point_spacing",
+            "max_lane_length",
+            "heading_min_speed",
+            "heading_flip_hold_time"
+          ],
+          "additionalProperties": false
+        },
+        "streaming": {
+          "type": "object",
+          "description": "Map region of streaming inference (model_params.streaming: true); ignored otherwise.",
+          "properties": {
+            "map_radius": {
+              "type": "number",
+              "description": "Map polygons with a boundary point within this distance [m] of the ego are encoded. Polygon encodings depend on neighbors up to 150 m away, so keep it about 150 m beyond the agents of interest.",
+              "default": 200.0,
+              "exclusiveMinimum": 0.0
+            },
+            "map_update_distance": {
+              "type": "number",
+              "description": "The map is re-encoded around the ego after it has moved this far [m] from the last encoding's center.",
+              "default": 50.0,
+              "minimum": 0.0
+            }
+          },
+          "required": ["map_radius", "map_update_distance"],
+          "additionalProperties": false
+        },
+        "postprocess": {
+          "type": "object",
+          "properties": {
+            "score_threshold": {
+              "type": "number",
+              "description": "Modes with a lower probability are not published.",
+              "default": 0.0,
+              "minimum": 0.0,
+              "maximum": 1.0
+            }
+          },
+          "required": ["score_threshold"],
+          "additionalProperties": false
+        }
+      },
+      "required": ["profile", "preprocess", "streaming", "postprocess"],
+      "additionalProperties": false
+    }
+  },
+  "properties": {
+    "/**": {
+      "type": "object",
+      "properties": {
+        "ros__parameters": {
+          "$ref": "#/definitions/qcnet"
+        }
+      },
+      "required": ["ros__parameters"],
+      "additionalProperties": false
+    }
+  },
+  "required": ["/**"],
+  "additionalProperties": false
+}

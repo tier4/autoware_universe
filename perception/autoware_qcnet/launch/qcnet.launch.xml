@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<launch>
+  <!-- model artifacts -->
+  <arg name="data_path" default="$(env HOME)/autoware_data/ml_models" description="packages data and artifacts directory path"/>
+  <arg name="model_name" default="qcnet"/>
+  <arg name="model_path" default="$(var data_path)/$(var model_name)"/>
+  <arg name="model_param_path" default="$(find-pkg-share autoware_qcnet)/config/ml_package_qcnet.param.yaml"/>
+  <arg name="node_param_path" default="$(find-pkg-share autoware_qcnet)/config/qcnet.param.yaml"/>
+
+  <!-- I/O topics -->
+  <arg name="input/objects" default="/perception/object_recognition/tracking/objects"/>
+  <arg name="input/vector_map" default="/map/vector_map"/>
+  <arg name="input/odometry" default="/localization/kinematic_state"/>
+  <arg name="output/objects" default="/perception/object_recognition/objects"/>
+
+  <!-- only build the TensorRT engine and exit -->
+  <arg name="build_only" default="false"/>
+
+  <node pkg="autoware_qcnet" exec="autoware_qcnet_exe" name="qcnet" output="screen">
+    <param from="$(var model_param_path)" allow_substs="true"/>
+    <param from="$(var node_param_path)" allow_substs="true"/>
+    <param name="build_only" value="$(var build_only)"/>
+    <remap from="~/input/objects" to="$(var input/objects)"/>
+    <remap from="~/input/vector_map" to="$(var input/vector_map)"/>
+    <remap from="~/input/odometry" to="$(var input/odometry)"/>
+    <remap from="~/output/objects" to="$(var output/objects)"/>
+  </node>
+</launch>

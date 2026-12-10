@@ -1,0 +1,26 @@
+/**:
+  ros__parameters:
+    profile:
+      # TensorRT optimization profile as [min, opt, max]. Keep min at 1: a frame with the ego and
+      # one object, or a single short polygon, is a valid input and must stay inside the profile.
+      # Device memory grows with the square of the agents' maximum and is reserved regardless of
+      # the input (about 2.6 GB at 128 agents, 8.3 GB at 256).
+      num_agents: [1, 64, 128]
+      num_polygons: [1, 128, 256]
+      num_points: [1, 48, 64]
+    preprocess:
+      max_interpolation_gap: 0.5 # [s] longest gap between observations bridged by interpolation
+      interpolation_tolerance: 0.05 # [s] a history step this close to an observation copies it
+      history_timeout: 1.0 # [s] unobserved objects are forgotten after this
+      map_radius: 150.0 # [m] map polygons within this distance of the ego are used
+      lane_point_spacing: 2.0 # [m] resampling spacing of lane boundaries
+      max_lane_length: 30.0 # [m] longer lanes are split into pieces
+      heading_min_speed: 0.5 # [m/s] slower velocities never decide an object's heading
+      heading_flip_hold_time: 0.3 # [s] backwards motion this long flips a SIGN_UNKNOWN heading
+    streaming:
+      # Used with model_params.streaming only. The map is encoded once per region: polygons
+      # within map_radius of the ego, re-encoded after the ego moves map_update_distance.
+      map_radius: 200.0 # [m]
+      map_update_distance: 50.0 # [m]
+    postprocess:
+      score_threshold: 0.2 # modes with a lower probability are not published

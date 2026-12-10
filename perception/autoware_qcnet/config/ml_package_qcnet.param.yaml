@@ -1,0 +1,20 @@
+# Parameters that depend on the exported ONNX model. Ship a copy of this file next to the model
+# (`model_path`) when the model differs from the default export.
+/**:
+  ros__parameters:
+    model_params:
+      # Full-window graph (streaming: false): the whole history and map are encoded every message.
+      onnx_path: "$(var model_path)/qcnet.onnx"
+      engine_path: "" # empty: `onnx_path` with the extension replaced by .engine
+      # Streaming graphs (streaming: true): past encodings are cached and only the newest step is
+      # encoded per message. Their engines are cached next to each ONNX file.
+      streaming: true
+      map_onnx_path: "$(var model_path)/qcnet_map.onnx"
+      step_onnx_path: "$(var model_path)/qcnet_step.onnx"
+      decoder_onnx_path: "$(var model_path)/qcnet_decoder.onnx"
+      trt_precision: "fp32" # "fp32" only; FP16 breaks the Fourier features (see README)
+      workspace_size: 32 # TensorRT workspace of 2^workspace_size bytes
+      num_historical_steps: 50 # history steps fed to the network (5 s at 10 Hz)
+      num_future_steps: 60 # predicted steps per mode (6 s at 10 Hz)
+      num_modes: 6 # trajectories per target
+      time_step: 0.1 # [s] between consecutive steps

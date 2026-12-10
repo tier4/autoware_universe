@@ -1,0 +1,50 @@
+autoware_system_design_format: 0.3.0
+
+# node information
+name: QCNet.node
+
+package:
+  name: autoware_qcnet
+  provider: autoware
+
+launch:
+  plugin: autoware::qcnet::QCNetNode
+  executable: autoware_qcnet_exe
+  node_output: screen
+
+# interfaces
+subscribers:
+  - name: objects
+    message_type: autoware_perception_msgs/msg/TrackedObjects
+    remap_target: ~/input/objects
+  - name: vector_map
+    message_type: autoware_map_msgs/msg/LaneletMapBin
+    remap_target: ~/input/vector_map
+  - name: odometry
+    message_type: nav_msgs/msg/Odometry
+    remap_target: ~/input/odometry
+
+publishers:
+  - name: objects
+    message_type: autoware_perception_msgs/msg/PredictedObjects
+    remap_target: ~/output/objects
+
+# parameters
+param_files:
+  - name: model_param_file
+    default: config/ml_package_qcnet.param.yaml
+  - name: param_file
+    default: config/qcnet.param.yaml
+
+param_values:
+  - name: build_only
+    type: bool
+    default: false
+
+# processes
+processes:
+  - name: predict
+    trigger_conditions:
+      - on_input: objects
+    outcomes:
+      - to_output: objects
