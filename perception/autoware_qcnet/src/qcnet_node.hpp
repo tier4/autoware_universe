@@ -49,7 +49,7 @@ public:
 private:
   void on_objects(const TrackedObjects::ConstSharedPtr objects_msg);
   void on_map(const LaneletMapBin::ConstSharedPtr map_msg);
-  void on_debug(const PipelineStats & stats) const;
+  void on_debug(const PipelineStats & stats);
 
   rclcpp::Subscription<TrackedObjects>::SharedPtr objects_subscription_;
   rclcpp::Subscription<LaneletMapBin>::SharedPtr map_subscription_;

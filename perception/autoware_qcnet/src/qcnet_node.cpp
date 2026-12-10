@@ -154,7 +154,7 @@ void QCNetNode::on_objects(const TrackedObjects::ConstSharedPtr objects_msg)
   this->on_debug(result->stats);
 }
 
-void QCNetNode::on_debug(const PipelineStats & stats) const
+void QCNetNode::on_debug(const PipelineStats & stats)
 {
   if (stats.num_dropped_agents > 0) {
     RCLCPP_WARN_THROTTLE(
