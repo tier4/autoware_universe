@@ -114,6 +114,12 @@ ContextInputProvider::ContextInputProvider(
   map_options_.line_string_max_step_m =
     node_.declare_parameter<double>("context.line_string_max_step_m", 5.0);
   use_time_interpolation_ = node_.declare_parameter<bool>("context.use_time_interpolation", true);
+  if (const auto nav_path = node_.declare_parameter<std::string>("context.nav_map.path", ""); !nav_path.empty()) {
+    nav_map_ = nav_map::NavMap::load(nav_path);
+    RCLCPP_INFO(
+      node_.get_logger(), "nav map %s: %zu pieces, %zu snap points (the HD map's lanes are not read)",
+      nav_path.c_str(), nav_map_->num_pieces(), nav_map_->num_dense());
+  }
   curvature_bias_enabled_ =
     node_.declare_parameter<bool>("context.curvature_bias.enabled", false);
   const double bias_tau_s = node_.declare_parameter<double>("context.curvature_bias.tau_s", 2.0);
@@ -457,7 +463,59 @@ bool ContextInputProvider::collect(
   }
 
   return collect_ego_tensors(ego, inputs, error) && collect_map_tensors(ego, inputs, error) &&
-         collect_route_tensors(ego, inputs, error) && collect_turn_indicator_tensor(inputs, error);
+         collect_route_tensors(ego, inputs, error) && collect_turn_indicator_tensor(inputs, error) &&
+         (!nav_map_ || apply_nav_map(ego, inputs, error));
+}
+
+bool ContextInputProvider::apply_nav_map(const EgoFrame & ego, TensorMap & inputs, std::string & error)
+{
+  const auto route_it = inputs.find("route_lanes");
+  const auto lanes_it = inputs.find("lanes");
+  if (route_it == inputs.end() || lanes_it == inputs.end() || route_lanes_shape_.size() != 4 ||
+      lanes_shape_.size() != 4) {
+    error = "nav map: the graph has no lanes / route_lanes to fill";
+    return false;
+  }
+  const int64_t routes = route_lanes_shape_[1], points = route_lanes_shape_[2], dim = route_lanes_shape_[3];
+  const int64_t lanes = lanes_shape_[1];
+  if (lanes_shape_[2] != points || lanes_shape_[3] != dim) {
+    error = "nav map: lanes and route_lanes differ in shape";
+    return false;
+  }
+  // The cloud (map crop) pose and the planning pose, as the training rows keep them: x, y, cos, sin.
+  const auto pose2 = [](const Eigen::Matrix4d & m) {
+    const auto [c, s] = dp::utils::rotation_matrix_to_cos_sin(m.block<3, 3>(0, 0));
+    return nav_map::Pose2{m(0, 3), m(1, 3), static_cast<double>(c), static_cast<double>(s)};
+  };
+  const nav_map::Pose2 cloud = pose2(ego.sensor_to_map), plan = pose2(ego.ego_to_map);
+  // latency.reexpress_map: cloud frame -> planning frame is global_to_ego(cloud pose, planning pose).
+  const double dx = cloud.x - plan.x, dy = cloud.y - plan.y;
+  const double tx = plan.c * dx + plan.s * dy, ty = -plan.s * dx + plan.c * dy;
+  const double rel = std::atan2(cloud.s, cloud.c) - std::atan2(plan.s, plan.c);
+  const double cr = std::cos(rel), sr = std::sin(rel);
+  const std::vector<std::pair<int64_t, int64_t>> steps{{2, 3}};
+  // The node built the HD route in the planning frame; training snapped it in the cloud's.
+  std::vector<float> route = route_it->second.host_data;
+  const std::vector<std::pair<int64_t, int64_t>> route_vectors{{2, 3}, {4, 5}, {6, 7}};
+  nav_map::move_rows(route, routes, points, dim, cr, -sr, -(cr * tx + sr * ty), -(-sr * tx + cr * ty), route_vectors);
+  std::vector<float> sd_lanes, sd_route;
+  nav_map::sd_inputs(*nav_map_, cloud, route.data(), routes, points, dim, lanes, sd_lanes, sd_route);
+  nav_map::move_rows(sd_lanes, lanes, points, 5, cr, sr, tx, ty, steps);
+  nav_map::move_rows(sd_route, routes, points, 5, cr, sr, tx, ty, steps);
+  std::vector<float> lanes_out, route_out;
+  nav_map::write_hd_slots(sd_lanes, lanes, points, dim, dp::LINE_TYPE_LEFT_START, dp::LINE_TYPE_RIGHT_START, lanes_out);
+  nav_map::write_hd_slots(sd_route, routes, points, dim, dp::LINE_TYPE_LEFT_START, dp::LINE_TYPE_RIGHT_START, route_out);
+  inputs["lanes"] = Tensor::from_host(lanes_shape_, std::move(lanes_out));
+  inputs["route_lanes"] = Tensor::from_host(route_lanes_shape_, std::move(route_out));
+  // strip_hd_map: nothing else of the HD map reaches the planner.
+  for (const char * key : {"lanes_speed_limit", "lanes_has_speed_limit", "route_lanes_speed_limit",
+                           "route_lanes_has_speed_limit", "polygons", "line_strings", "lanes_on_route",
+                           LANE_SIGNALS_TENSOR, ROUTE_SIGNALS_TENSOR}) {
+    if (auto it = inputs.find(key); it != inputs.end()) {
+      std::fill(it->second.host_data.begin(), it->second.host_data.end(), 0.0f);
+    }
+  }
+  return true;
 }
 
 bool ContextInputProvider::collect_ego_tensors(

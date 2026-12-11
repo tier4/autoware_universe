@@ -78,6 +78,7 @@ if(TRT_AVAIL AND CUDA_AVAIL)
 
   cuda_add_library(${PROJECT_NAME}_cuda_lib SHARED
     src/preprocess/camera_preprocess_kernel.cu
+    src/preprocess/camera_view_resample_kernel.cu
     src/bev_feature/bev_warp_kernel.cu
     src/bev_feature/detection_decode_kernel.cu
   )
@@ -86,6 +87,7 @@ if(TRT_AVAIL AND CUDA_AVAIL)
     src/types.cpp
     src/input_provider_registry.cpp
     src/inference_engine.cpp
+    src/nav_map.cpp
     src/bev_feature/temporal_bev_cache.cpp
     src/bev_feature/detection_decode.cpp
     src/bev_feature/trt_bev_feature_extractor.cpp
@@ -93,6 +95,7 @@ if(TRT_AVAIL AND CUDA_AVAIL)
     src/providers/lidar_input_provider.cpp
     src/providers/context_input_provider.cpp
     src/providers/bev_feature_input_provider.cpp
+    src/providers/camera_bev_input_provider.cpp
     src/postprocess/detection_postprocessor.cpp
     src/postprocess/trajectory_postprocessor.cpp
     src/tensorrt_e2e_node.cpp
@@ -127,6 +130,11 @@ if(TRT_AVAIL AND CUDA_AVAIL)
   )
 
   if(BUILD_TESTING)
+    # The camera BEV provider's view geometry and resampling against the training cache, on one real frame
+    # (OnePlanner preproc_golden.py writes the golden file; run it by hand with that file, on a GPU).
+    cuda_add_executable(test_camera_preprocess test/camera_preprocess_standalone.cu
+      src/preprocess/camera_view_resample_kernel.cu)
+    target_include_directories(test_camera_preprocess PRIVATE include)
     ament_add_ros_isolated_gtest(test_${PROJECT_NAME}
       test/types_test.cpp
       test/trajectory_postprocessor_test.cpp
@@ -175,6 +183,10 @@ if(BUILD_TESTING)
   target_compile_features(test_engine_publish PRIVATE cxx_std_17)
   add_test(NAME engine_publish COMMAND test_engine_publish
     "${CMAKE_CURRENT_BINARY_DIR}/deployment-checks")
+  # nav_map::sd_inputs against OnePlanner's sd_inputs: run with a map and its golden cases
+  # (OnePlanner export_nav_map.py --golden); plain C++, no ROS.
+  add_executable(test_nav_map test/nav_map_standalone.cpp src/nav_map.cpp)
+  target_include_directories(test_nav_map PRIVATE include)
   add_executable(test_timestamped_buffer test/timestamped_buffer_standalone.cpp)
   target_include_directories(test_timestamped_buffer PRIVATE include)
   target_compile_features(test_timestamped_buffer PRIVATE cxx_std_17)
