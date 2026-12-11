@@ -31,6 +31,8 @@
 
 #include <array>
 #include <atomic>
+#include <condition_variable>
+#include <thread>
 #include <deque>
 #include <functional>
 #include <memory>
@@ -105,6 +107,8 @@ private:
   };
 
   void on_image(size_t camera, const rclcpp::Time & stamp, cv::Mat bgr);
+  //! One thread per camera: decode its newest compressed image (older undecoded ones are skipped) and file it.
+  void decode_loop(size_t camera);
   //! Under `mutex_`: the newest unprocessed anchor's set, if it is complete or superseded.
   std::optional<FrameSet> take_set_locked();
   bool process_set(const FrameSet & set, const EgoFrame & ego, std::string & error);
@@ -159,6 +163,18 @@ private:
   std::optional<FrameSet> pending_;
   std::function<void()> on_data_;
   std::atomic<uint64_t> received_{0};
+  struct Mailbox
+  {
+    std::mutex mutex;
+    std::condition_variable cv;
+    sensor_msgs::msg::CompressedImage::ConstSharedPtr latest;
+  };
+  std::vector<std::unique_ptr<Mailbox>> mailboxes_;
+  std::vector<std::thread> decoders_;
+  std::atomic<bool> stopping_{false};
+  //! A set completed on a decoder thread; the executor's timer passes it to the node.
+  std::atomic<bool> ready_{false};
+  rclcpp::TimerBase::SharedPtr ready_timer_;
   mutable std::mutex mutex_;
 
   // Static extrinsics (camera -> ego), looked up once per camera

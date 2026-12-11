@@ -170,11 +170,17 @@ CameraBevInputProvider::CameraBevInputProvider(rclcpp::Node & node, tf2_ros::Buf
   if (bev_model_path_.empty()) throw std::runtime_error("camera_bev.model_path is not set");
   images_.resize(num_cameras_);
   infos_.resize(num_cameras_);
+  for (int64_t c = 0; c < num_cameras_; ++c) mailboxes_.push_back(std::make_unique<Mailbox>());
   extrinsics_.resize(num_cameras_);
 }
 
 CameraBevInputProvider::~CameraBevInputProvider()
 {
+  stopping_.store(true);
+  for (auto & box : mailboxes_) box->cv.notify_all();
+  for (auto & t : decoders_) {
+    if (t.joinable()) t.join();
+  }
   for (auto * e : {bev_start_, bev_end_, tokens_start_, tokens_end_}) {
     if (e) cudaEventDestroy(e);
   }
@@ -285,18 +291,15 @@ std::vector<std::string> CameraBevInputProvider::claim_inputs(const std::vector<
       compressed_subs_.push_back(node_.create_subscription<sensor_msgs::msg::CompressedImage>(
         prefix + "/image/compressed", rclcpp::SensorDataQoS().keep_last(2),
         [this, c](const sensor_msgs::msg::CompressedImage::ConstSharedPtr msg) {
+          // Only hand it over: decoding five 5-megapixel JPEGs a frame on the executor would hold back the
+          // odometry callbacks behind it, and the capture poses would then fall past the ego history.
           received_.fetch_add(1, std::memory_order_relaxed);
-          const int flags = decode_reduce_ == 1   ? cv::IMREAD_COLOR
-                            : decode_reduce_ == 2 ? cv::IMREAD_REDUCED_COLOR_2
-                                                  : cv::IMREAD_REDUCED_COLOR_4;
-          cv::Mat bgr = cv::imdecode(cv::Mat(1, static_cast<int>(msg->data.size()), CV_8UC1,
-                                             const_cast<uint8_t *>(msg->data.data())), flags);
-          if (bgr.empty()) {
-            RCLCPP_WARN_THROTTLE(node_.get_logger(), *node_.get_clock(), LOG_THROTTLE_INTERVAL_MS,
-                                 "camera%ld: undecodable image", c);
-            return;
+          auto & box = mailboxes_[c];
+          {
+            std::lock_guard<std::mutex> lock(box->mutex);
+            box->latest = msg;
           }
-          on_image(static_cast<size_t>(c), rclcpp::Time(msg->header.stamp), std::move(bgr));
+          box->cv.notify_one();
         }));
     } else {
       raw_subs_.push_back(node_.create_subscription<sensor_msgs::msg::Image>(
@@ -320,6 +323,15 @@ std::vector<std::string> CameraBevInputProvider::claim_inputs(const std::vector<
         infos_[c] = msg;
       }));
   }
+  if (transport_ == "compressed") {
+    for (int64_t c = 0; c < num_cameras_; ++c) {
+      decoders_.emplace_back([this, c] { decode_loop(static_cast<size_t>(c)); });
+    }
+  }
+  // A complete set is handed to the node on its executor (the tick reads state only the executor writes).
+  ready_timer_ = node_.create_wall_timer(std::chrono::milliseconds(5), [this] {
+    if (ready_.exchange(false, std::memory_order_acq_rel) && on_data_) on_data_();
+  });
   pinned_sources_.resize(num_cameras_);
   device_sources_.resize(num_cameras_);
   source_bytes_.assign(num_cameras_, 0);
@@ -350,7 +362,33 @@ void CameraBevInputProvider::on_image(const size_t camera, const rclcpp::Time & 
       ready = true;
     }
   }
-  if (ready && on_data_) on_data_();
+  if (ready) ready_.store(true, std::memory_order_release);
+}
+
+void CameraBevInputProvider::decode_loop(const size_t camera)
+{
+  auto & box = *mailboxes_[camera];
+  const int flags = decode_reduce_ == 1   ? cv::IMREAD_COLOR
+                    : decode_reduce_ == 2 ? cv::IMREAD_REDUCED_COLOR_2
+                                          : cv::IMREAD_REDUCED_COLOR_4;
+  while (true) {
+    sensor_msgs::msg::CompressedImage::ConstSharedPtr msg;
+    {
+      std::unique_lock<std::mutex> lock(box.mutex);
+      box.cv.wait(lock, [&] { return stopping_.load() || box.latest != nullptr; });
+      if (stopping_.load()) return;
+      msg = std::move(box.latest);
+      box.latest.reset();
+    }
+    cv::Mat bgr = cv::imdecode(
+      cv::Mat(1, static_cast<int>(msg->data.size()), CV_8UC1, const_cast<uint8_t *>(msg->data.data())), flags);
+    if (bgr.empty()) {
+      RCLCPP_WARN_THROTTLE(
+        node_.get_logger(), *node_.get_clock(), LOG_THROTTLE_INTERVAL_MS, "camera%zu: undecodable image", camera);
+      continue;
+    }
+    on_image(camera, rclcpp::Time(msg->header.stamp), std::move(bgr));
+  }
 }
 
 std::optional<CameraBevInputProvider::FrameSet> CameraBevInputProvider::take_set_locked()
@@ -527,7 +565,14 @@ bool CameraBevInputProvider::process_set(const FrameSet & set, const EgoFrame & 
     if (shutter_) {
       const auto t_cap = pose_at(ego.reference_history, image->stamp);
       if (!t_cap) {
-        error = "camera_bev: no odometry at camera" + std::to_string(c) + "'s capture time";
+        const auto stamp_s = [](const nav_msgs::msg::Odometry & o) { return rclcpp::Time(o.header.stamp).seconds(); };
+        error = "camera_bev: no odometry at camera" + std::to_string(c) + "'s capture time " +
+                std::to_string(image->stamp.seconds()) + " (history " +
+                (ego.reference_history.empty()
+                   ? std::string("empty")
+                   : std::to_string(stamp_s(ego.reference_history.front())) + " .. " +
+                       std::to_string(stamp_s(ego.reference_history.back()))) +
+                ", " + std::to_string(ego.reference_history.size()) + " samples)";
         return false;
       }
       rfc = (ref_inv * *t_cap).matrix();
