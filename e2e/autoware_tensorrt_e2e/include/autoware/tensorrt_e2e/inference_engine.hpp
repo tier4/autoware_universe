@@ -90,6 +90,16 @@ public:
    */
   Result infer(const TensorMap & inputs);
 
+  /**
+   * @brief Run on `stream` and leave the outputs on the device (`device_output()`); nothing
+   * is waited for. A consumer queued on the same stream reads them complete; they are
+   * valid until the next call. For a provider-owned engine whose output feeds the planner
+   * engine on the tick's stream (the camera BEV extractor). Returns "" or the error.
+   */
+  std::string enqueue_device(const TensorMap & inputs, cudaStream_t stream);
+  //! The device buffer of output `name` (float32), or nullptr when the engine has none.
+  const float * device_output(const std::string & name) const;
+
 private:
   struct Binding
   {
@@ -122,6 +132,8 @@ private:
    */
   void obey_graph_precision(const std::string & precision);
   void introspect_and_bind();
+  /// Stage every input (host ones through the pinned block, copied on `stream`); "" or the error.
+  std::string stage_inputs(const TensorMap & inputs, cudaStream_t stream);
   /// Point the network at `address` for this binding, if it is not already there.
   void bind_address(Binding & binding, const void * address);
   /// Stage one input tensor: host data into the pinned block (with dtype conversion), or a
