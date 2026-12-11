@@ -44,6 +44,19 @@ struct ViewResample
   float x1{0.0f};
   float y1{0.0f};
   ViewFilter filter{ViewFilter::kTriangle};
+  /**
+   * The training views were cut from RECTIFIED images (the T4 converter undistorts every camera: plumb_bob
+   * K, D -> P, R = identity; the dataset's intrinsics are P). With `rectify`, `src` is the camera's raw image and the
+   * box and filter work in rectified pixels: every tap is located in the raw image through the distortion model
+   * (cv2.initUndistortRectifyMap's) and sampled bilinearly. `raw_scale` maps native raw pixels to `src` pixels
+   * (a reduced JPEG decode).
+   */
+  bool rectify{false};
+  float p_fx{0.0f}, p_fy{0.0f}, p_cx{0.0f}, p_cy{0.0f};  //!< rectified camera (camera_info P), native pixels
+  float k_fx{0.0f}, k_fy{0.0f}, k_cx{0.0f}, k_cy{0.0f};  //!< raw camera (camera_info K), native pixels
+  float k1{0.0f}, k2{0.0f}, p1{0.0f}, p2{0.0f}, k3{0.0f};  //!< plumb_bob
+  float raw_scale_x{1.0f}, raw_scale_y{1.0f};
+  int32_t native_width{0}, native_height{0};  //!< the rectified image's size (= the raw camera's)
 };
 
 /**

@@ -135,6 +135,8 @@ private:
   //! Run the token graph on every n-th camera frame and reuse its tokens in between (1: every frame, as trained).
   //! A deployment knob for a GPU that cannot fit the V-JEPA encoder in every tick.
   int64_t tokens_every_n_frames_{1};
+  //! The BEV graph's float32 layers on TF32 (see InferenceEngine::Config::allow_tf32).
+  bool allow_tf32_{true};
   TemporalBevCache::Config cache_config_;
   size_t max_workspace_size_{4ULL << 30U};
 

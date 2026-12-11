@@ -92,7 +92,8 @@ void InferenceEngine::load_engine(const Config & config)
   // A cached engine older than its ONNX is stale: this node hands TrtCommon no IO list to
   // validate against (it reads its bindings out of the engine instead), so nothing else
   // would notice, and it would run the previous export's weights. See engine_cache.hpp.
-  const std::string identity = config.precision + "+" + kPlannerBuildSettings;
+  const std::string identity =
+    config.precision + "+" + (config.allow_tf32 ? std::string("tf32-on") : std::string(kPlannerBuildSettings));
   drop_stale_engine(config.model_path, trt_config.engine_path.string(),
                     rclcpp::get_logger("tensorrt_e2e"), identity);
 
@@ -126,7 +127,9 @@ void InferenceEngine::load_engine(const Config & config)
     // ONNX by centimetres: up to 15 cm on the latency-aware ResWorld
     // (1.3.1.0-test2), 0.015 cm with TF32 off, for 2.3 ms more per inference (RTX PRO 6000).
     // The float16 layers of a float16-core graph are unaffected.
-    builder_config->clearFlag(nvinfer1::BuilderFlag::kTF32);
+    if (!config.allow_tf32) {
+      builder_config->clearFlag(nvinfer1::BuilderFlag::kTF32);
+    }
   }
   obey_graph_precision(config.precision);
 

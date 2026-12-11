@@ -135,6 +135,10 @@ if(TRT_AVAIL AND CUDA_AVAIL)
     cuda_add_executable(test_camera_preprocess test/camera_preprocess_standalone.cu
       src/preprocess/camera_view_resample_kernel.cu)
     target_include_directories(test_camera_preprocess PRIVATE include)
+    # The same kernel reading a raw (distorted) camera image against OpenCV's rectification (rect_golden.py).
+    cuda_add_executable(test_camera_rectify test/camera_rectify_standalone.cu
+      src/preprocess/camera_view_resample_kernel.cu)
+    target_include_directories(test_camera_rectify PRIVATE include)
     ament_add_ros_isolated_gtest(test_${PROJECT_NAME}
       test/types_test.cpp
       test/trajectory_postprocessor_test.cpp

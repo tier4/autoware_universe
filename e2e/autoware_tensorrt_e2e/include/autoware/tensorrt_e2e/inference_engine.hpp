@@ -55,6 +55,10 @@ public:
     //! (`trt_workspace_mib`) because it is a property of the deployment host,
     //! not of the model.
     size_t max_workspace_size{4ULL << 30U};
+    //! Let float32 layers use TF32 tensor cores. Off by default: a float32 planner disagrees with its own ONNX by
+    //! centimetres under TF32. A camera BEV graph's float32 islands (projection, normalisations, attention) lose
+    //! nothing measurable under it (cosine 0.99899 either way) and run in half the time (12.9 vs 27.7 ms, H100).
+    bool allow_tf32{false};
   };
 
   struct Result

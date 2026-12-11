@@ -134,6 +134,7 @@ CameraBevInputProvider::CameraBevInputProvider(rclcpp::Node & node, tf2_ros::Buf
   max_delay_ms_ = node_.declare_parameter<double>("camera_bev.max_delay_ms", 400.0);
   shutter_ = node_.declare_parameter<bool>("camera_bev.shutter", true);
   tokens_every_n_frames_ = node_.declare_parameter<int64_t>("camera_bev.tokens_every_n_frames", 1);
+  allow_tf32_ = node_.declare_parameter<bool>("camera_bev.allow_tf32", true);
   if (tokens_every_n_frames_ < 1) throw std::runtime_error("camera_bev.tokens_every_n_frames must be >= 1");
   cache_config_.frames = node_.declare_parameter<int64_t>("camera_bev.frames", 3);
   cache_config_.interval_seconds = node_.declare_parameter<double>("camera_bev.interval_seconds", 0.5);
@@ -209,6 +210,7 @@ std::vector<std::string> CameraBevInputProvider::claim_inputs(const std::vector<
   config.model_path = bev_model_path_;
   config.precision = precision_;
   config.max_workspace_size = max_workspace_size_;
+  config.allow_tf32 = allow_tf32_;
   bev_engine_ = std::make_unique<InferenceEngine>(config);
   const auto * images = find_spec(bev_engine_->input_specs(), "camera_images");
   if (!images || images->shape.size() != 5 ||
@@ -455,8 +457,22 @@ bool CameraBevInputProvider::process_set(const FrameSet & set, const EgoFrame & 
       }
     }
     const int64_t native_w = static_cast<int64_t>(info->width), native_h = static_cast<int64_t>(info->height);
+    // The training views are cut from rectified images whose intrinsics are camera_info's P (the T4 converter
+    // undistorts K, D -> P and records P with zero distortion): the view geometry is P's. A camera already
+    // rectified (zero distortion) has P = K.
+    const bool distorted = std::any_of(info->d.begin(), info->d.end(), [](double d) { return d != 0.0; });
+    if (distorted && info->distortion_model != "plumb_bob") {
+      error = "camera_bev: camera" + std::to_string(c) + " has distortion model " + info->distortion_model +
+              "; only plumb_bob is rectified";
+      return false;
+    }
     std::array<double, 9> k{};
-    std::copy(info->k.begin(), info->k.end(), k.begin());
+    if (distorted) {
+      for (int r = 0; r < 3; ++r)
+        for (int col = 0; col < 3; ++col) k[r * 3 + col] = info->p[r * 4 + col];
+    } else {
+      std::copy(info->k.begin(), info->k.end(), k.begin());
+    }
     const std::array<int64_t, 4> box =
       view_crop_hfov_deg_[v] > 0.0
         ? camera_view::crop_box(k, native_w, native_h, view_crop_hfov_deg_[v], view_width_, view_height_)
@@ -472,11 +488,39 @@ bool CameraBevInputProvider::process_set(const FrameSet & set, const EgoFrame & 
     resample.src_width = image->bgr.cols;
     resample.src_height = image->bgr.rows;
     resample.src_pitch = image->bgr.cols * 3;
-    resample.x0 = static_cast<float>(box[0] * rx);
-    resample.y0 = static_cast<float>(box[1] * ry);
-    resample.x1 = static_cast<float>(box[2] * rx);
-    resample.y1 = static_cast<float>(box[3] * ry);
     resample.filter = view_filters_[v];
+    if (distorted) {
+      // The box and filter in rectified native pixels; every tap read from the raw image through K, D.
+      resample.rectify = true;
+      resample.native_width = static_cast<int32_t>(native_w);
+      resample.native_height = static_cast<int32_t>(native_h);
+      resample.x0 = static_cast<float>(box[0]);
+      resample.y0 = static_cast<float>(box[1]);
+      resample.x1 = static_cast<float>(box[2]);
+      resample.y1 = static_cast<float>(box[3]);
+      resample.p_fx = static_cast<float>(info->p[0]);
+      resample.p_cx = static_cast<float>(info->p[2]);
+      resample.p_fy = static_cast<float>(info->p[5]);
+      resample.p_cy = static_cast<float>(info->p[6]);
+      resample.k_fx = static_cast<float>(info->k[0]);
+      resample.k_cx = static_cast<float>(info->k[2]);
+      resample.k_fy = static_cast<float>(info->k[4]);
+      resample.k_cy = static_cast<float>(info->k[5]);
+      const auto coeff = [&](size_t i) { return i < info->d.size() ? static_cast<float>(info->d[i]) : 0.0f; };
+      resample.k1 = coeff(0);
+      resample.k2 = coeff(1);
+      resample.p1 = coeff(2);
+      resample.p2 = coeff(3);
+      resample.k3 = coeff(4);
+      resample.raw_scale_x = static_cast<float>(rx);
+      resample.raw_scale_y = static_cast<float>(ry);
+    } else {
+      // The decoded image may be reduced: the box in its pixels.
+      resample.x0 = static_cast<float>(box[0] * rx);
+      resample.y0 = static_cast<float>(box[1] * ry);
+      resample.x1 = static_cast<float>(box[2] * rx);
+      resample.y1 = static_cast<float>(box[3] * ry);
+    }
     CHECK_CUDA_ERROR(
       launch_camera_view_resample(resample, out, static_cast<int32_t>(view_width_), static_cast<int32_t>(view_height_), stream_));
     Eigen::Matrix4d rfc = Eigen::Matrix4d::Identity();
