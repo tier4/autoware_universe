@@ -63,6 +63,41 @@
   <arg name="input/camera_vru/objects" default="/perception/object_recognition/detection/camera_vru/objects"/>
   <arg name="input/v2x/raw_objects" default="/v2x/smartpole/selected/tracked/objects"/>
 
+  <!-- Dummy object injection (testing on the real vehicle only).
+       The RViz dummy object tools (2D Dummy Car, Pedestrian, Bus, Unknown, Delete All) publish to
+       /simulation/dummy_perception_publisher/object_info. With this flag a dummy_perception_publisher
+       turns them into detections that enter multi_object_tracker as an extra input channel, next to
+       the real detections, so they reach /perception/object_recognition/objects like a sensed object.
+       Nothing is added to the obstacle pointcloud or the occupancy grid. Do not use it in the planning
+       simulator, which runs its own dummy_perception_publisher on the same topic. -->
+  <arg name="use_dummy_object_injection" default="false" description="inject the RViz dummy objects into tracking (real vehicle testing only)"/>
+  <arg name="input/dummy/channel" default="dummy_objects" description="tracker input channel; not in input_channels.param.yaml, so the tracker defaults apply (can spawn, existence probability not trusted)"/>
+  <arg name="input/dummy/objects" default="/perception/object_recognition/detection/dummy/objects"/>
+  <let name="dummy_object_injection/channel" value="$(var input/dummy/channel)" if="$(var use_dummy_object_injection)"/>
+  <let name="dummy_object_injection/channel" value="none" unless="$(var use_dummy_object_injection)"/>
+
+  <group if="$(var use_dummy_object_injection)">
+    <node pkg="autoware_dummy_perception_publisher" exec="autoware_dummy_perception_publisher_node" name="dummy_object_injector" namespace="/simulation" output="screen">
+      <remap from="input/object" to="/simulation/dummy_perception_publisher/object_info"/>
+      <remap from="output/dynamic_object" to="/perception/object_recognition/detection/dummy/objects_with_feature"/>
+      <!-- keep the synthetic points away from /perception/obstacle_segmentation/pointcloud -->
+      <remap from="output/points_raw" to="/simulation/dummy_object_injector/debug/points"/>
+      <remap from="output/objects_pose" to="/simulation/dummy_object_injector/debug/object_pose"/>
+      <param name="visible_range" value="300.0"/>
+      <param name="detection_successful_rate" value="1.0"/>
+      <param name="enable_ray_tracing" value="false"/>
+      <param name="use_object_recognition" value="true"/>
+      <param name="object_centric_pointcloud" value="false"/>
+      <param name="use_base_link_z" value="true"/>
+      <param name="publish_ground_truth" value="false"/>
+    </node>
+    <include file="$(find-pkg-share autoware_detected_object_feature_remover)/launch/detected_object_feature_remover.launch.xml">
+      <arg name="node_name" value="dummy_object_feature_remover"/>
+      <arg name="input" value="/perception/object_recognition/detection/dummy/objects_with_feature"/>
+      <arg name="output" value="$(var input/dummy/objects)"/>
+    </include>
+  </group>
+
   <arg name="output/objects" default="$(var ns)/objects"/>
 
   <group unless="$(var use_multi_channel_tracker_merger)">
@@ -104,6 +139,8 @@
     <include file="$(find-pkg-share autoware_multi_object_tracker)/launch/multi_object_tracker.launch.xml">
       <arg name="input/detection01/objects" value="$(var input/merged_detection/objects)"/>
       <arg name="input/detection01/channel" value="$(var input/merged_detection/channel)"/>
+      <arg name="input/detection02/objects" value="$(var input/dummy/objects)"/>
+      <arg name="input/detection02/channel" value="$(var dummy_object_injection/channel)"/>
       <arg name="output/objects" value="$(var multi_object_tracker/output/objects)"/>
       <arg name="data_association_matrix_path" value="$(var object_recognition_tracking_multi_object_tracker_data_association_matrix_param_path)"/>
       <arg name="input_channels_path" value="$(var object_recognition_tracking_multi_object_tracker_input_channels_param_path)"/>
@@ -212,6 +249,9 @@
     <let name="input/detection08/channel" value="$(var input/camera_only/channel)"/>
     <let name="input/detection08/objects" value="$(var input/camera_only/objects)"/>
 
+    <let name="input/detection09/channel" value="$(var dummy_object_injection/channel)"/>
+    <let name="input/detection09/objects" value="$(var input/dummy/objects)"/>
+
     <!-- camera lidar -->
     <group scoped="false" if="$(eval '&quot;$(var mode)&quot;==&quot;camera_lidar_fusion&quot;')">
       <!-- radar far object is not used -->
@@ -272,6 +312,8 @@
       <arg name="input/detection06/channel" value="$(var input/detection06/channel)"/>
       <arg name="input/detection07/objects" value="$(var input/detection07/objects)"/>
       <arg name="input/detection07/channel" value="$(var input/detection07/channel)"/>
+      <arg name="input/detection09/objects" value="$(var input/detection09/objects)"/>
+      <arg name="input/detection09/channel" value="$(var input/detection09/channel)"/>
       <arg name="output/objects" value="$(var output/objects)"/>
       <arg name="data_association_matrix_path" value="$(var object_recognition_tracking_multi_object_tracker_data_association_matrix_param_path)"/>
       <arg name="input_channels_path" value="$(var object_recognition_tracking_multi_object_tracker_input_channels_param_path)"/>

@@ -21,6 +21,7 @@
   <exec_depend>autoware_detected_object_feature_remover</exec_depend>
   <exec_depend>autoware_detected_object_validation</exec_depend>
   <exec_depend>autoware_detection_by_tracker</exec_depend>
+  <exec_depend>autoware_dummy_perception_publisher</exec_depend>
   <exec_depend>autoware_elevation_map_loader</exec_depend>
   <exec_depend>autoware_euclidean_cluster</exec_depend>
   <exec_depend>autoware_ground_segmentation</exec_depend>

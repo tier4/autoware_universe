@@ -116,10 +116,15 @@
             <arg name="filtering_range_param" value="$(var object_recognition_tracking_v2x_tracked_object_lanelet_filter_param_path)"/>
           </include>
           
-          <let name="multi_object_tracker/output/objects" value="objects" unless="$(var use_v2x_tracking_fusion)"/>
-          <let name="multi_object_tracker/output/objects" value="camera_lidar_objects" if="$(var use_v2x_tracking_fusion)"/>
+          <!-- true when a v2x stage (blind spot creator and/or v2x tracker merger) follows the ego tracking -->
+          <let name="use_v2x_ego_stage" value="$(or $(var use_v2x_tracking_fusion) $(var use_v2x_blindspot_creator))"/>
+          <let name="multi_object_tracker/output/objects" value="objects" unless="$(var use_v2x_ego_stage)"/>
+          <let name="multi_object_tracker/output/objects" value="camera_lidar_objects" if="$(var use_v2x_ego_stage)"/>
 
-          <!-- Optional blind spot filter on the ego-sensed objects, inserted before the v2x tracker merger -->
+          <!-- Optional blind spot filter on the ego-sensed objects, inserted before the v2x tracker merger.
+               Without v2x tracking fusion (V2X off) it is the last stage and publishes the output objects itself. -->
+          <let name="v2x_blindspot_creator/output/objects" value="ego_objects_blindspot_filtered" if="$(var use_v2x_tracking_fusion)"/>
+          <let name="v2x_blindspot_creator/output/objects" value="objects" unless="$(var use_v2x_tracking_fusion)"/>
           <let name="v2x_tracker_merger/input/main_objects" value="$(var multi_object_tracker/output/objects)"/>
           <let name="v2x_tracker_merger/input/main_objects" value="ego_objects_blindspot_filtered" if="$(var use_v2x_blindspot_creator)"/>
 
@@ -132,18 +137,18 @@
             <arg name="tracker_setting_path" value="$(var object_recognition_tracking_multi_object_tracker_node_param_path)"/>
           </include>
 
-          <group if="$(var use_v2x_tracking_fusion)">
-            <group if="$(var use_v2x_blindspot_creator)">
-              <let name="v2x_blindspot_creator_param_path" value="$(find-pkg-share dynamic_blindspot_creator)/config/dynamic_blindspot_creator_uc5.param.yaml" if="$(eval '&quot;$(var v2x_blindspot_creator_param_path)&quot;==&quot;&quot;')"/>
-              <include file="$(find-pkg-share dynamic_blindspot_creator)/launch/dynamic_blindspot_creator.launch.xml">
-                <arg name="input/lanelet2_map" value="/map/vector_map"/>
-                <arg name="input/objects" value="/perception/object_recognition/tracking/$(var multi_object_tracker/output/objects)"/>
-                <arg name="input/odometry" value="/localization/kinematic_state"/>
-                <arg name="output/objects" value="/perception/object_recognition/tracking/ego_objects_blindspot_filtered"/>
-                <arg name="config_file" value="$(var v2x_blindspot_creator_param_path)"/>
-              </include>
-            </group>
+          <group if="$(var use_v2x_blindspot_creator)">
+            <let name="v2x_blindspot_creator_param_path" value="$(find-pkg-share dynamic_blindspot_creator)/config/dynamic_blindspot_creator_uc5.param.yaml" if="$(eval '&quot;$(var v2x_blindspot_creator_param_path)&quot;==&quot;&quot;')"/>
+            <include file="$(find-pkg-share dynamic_blindspot_creator)/launch/dynamic_blindspot_creator.launch.xml">
+              <arg name="input/lanelet2_map" value="/map/vector_map"/>
+              <arg name="input/objects" value="/perception/object_recognition/tracking/$(var multi_object_tracker/output/objects)"/>
+              <arg name="input/odometry" value="/localization/kinematic_state"/>
+              <arg name="output/objects" value="/perception/object_recognition/tracking/$(var v2x_blindspot_creator/output/objects)"/>
+              <arg name="config_file" value="$(var v2x_blindspot_creator_param_path)"/>
+            </include>
+          </group>
 
+          <group if="$(var use_v2x_tracking_fusion)">
             <!-- tracking object merger to merge camera lidar and radar objects -->
             <include file="$(find-pkg-share autoware_tracking_object_merger_v2x)/launch/decorative_v2x_tracker_merger.launch.xml">
               <arg name="node_name" value="decorative_v2x_tracker_merger"/>
