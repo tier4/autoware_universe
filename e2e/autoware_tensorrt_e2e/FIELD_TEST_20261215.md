@@ -11,7 +11,7 @@ Autoware with that model's `resworld_sensor` (`lidar` or `camera`). Nothing is r
 | ------ | ------------------------------------------------------------------------------------- | ----------------- | ------------------------------------------------------ | -------------------------------------- |
 | **L1** | OnePlanner 1.4.4.4 (the 11-27 model)                                                  | `lidar`           | HD map                                                 | `5db45bcf-8829-49f7-ba5d-a389c8353091` |
 | **L2** | OnePlanner 1.4.4.5                                                                    | `lidar`           | HD map                                                 | `d6c7ed99-33a3-43b8-bf1a-3bb4599d416a` |
-| **L3** | OnePlanner 1.4.4.6 (1.4.4.4 fine-tuned to keep clear of static obstacles)             | `lidar`           | HD map                                                 | added to this table when released      |
+| **L3** | OnePlanner 1.4.4.6 (1.4.4.4 fine-tuned to keep clear of static obstacles)             | `lidar`           | HD map                                                 | `2a588da0-51ae-4506-b779-c45f56c05000` |
 | **C1** | OnePlanner 2.3.5.1 (cameras)                                                          | `camera`          | HD map                                                 | `d0902538-07d3-48c4-b88a-204bc0b83460` |
 | **C2** | OnePlanner 2.3.5.2 (2.3.5.1 fine-tuned to keep clear of static obstacles)             | `camera`          | HD map                                                 | `17771bb7-9cf3-4a37-abb5-1144194a4dbd` |
 | **N1** | OnePlanner 2.8.5.1 (cameras, no HD map; fine-tuned to keep clear of static obstacles) | `camera`          | navigation map (`1423.navmap`, in the model directory) | `e46c797f-b6c5-40ca-9bd7-41f5cd687ccc` |
@@ -52,6 +52,7 @@ P=22d5712f-c615-4135-a50b-ede4ab2764fc
 pull() { webauto ml package-release pull --project-id prd_jt --package-id $P --package-release-id $2 --target-dir $DL/$1; }
 pull 1.4.4.4 5db45bcf-8829-49f7-ba5d-a389c8353091
 pull 1.4.4.5 d6c7ed99-33a3-43b8-bf1a-3bb4599d416a
+pull 1.4.4.6 2a588da0-51ae-4506-b779-c45f56c05000
 pull 2.3.5.1 d0902538-07d3-48c4-b88a-204bc0b83460
 pull 2.3.5.2 17771bb7-9cf3-4a37-abb5-1144194a4dbd
 pull 2.8.5.1 e46c797f-b6c5-40ca-9bd7-41f5cd687ccc
@@ -71,7 +72,7 @@ models never rebuilds them.
 # keep whatever ResWorld version is there now (restore it with the reverse mv, step 9)
 [ -d $DATA/OnePlanner ] && [ ! -L $DATA/OnePlanner ] && mv $DATA/OnePlanner $DATA/OnePlanner.before-1215
 
-for v in 1.4.4.4 1.4.4.5 2.3.5.1 2.3.5.2 2.8.5.1 2.8.5.0; do cp -r $DL/$v/*/OnePlanner $DATA/oneplanner-$v; done
+for v in 1.4.4.4 1.4.4.5 1.4.4.6 2.3.5.1 2.3.5.2 2.8.5.1 2.8.5.0; do cp -r $DL/$v/*/OnePlanner $DATA/oneplanner-$v; done
 # the first start of each model writes its TensorRT engines next to the ONNX files
 chmod -R u+w $DATA/oneplanner-*
 ```
@@ -88,6 +89,10 @@ f3abf9ab58e03837b6a705b539ccf920e46f9293bbb7f45c0ac8eaf5f281a9f1  oneplanner-1.4
 d701f6c37b44af6a04deab43535c0ff7ed81142def56126bd0df4690f4e57e8e  oneplanner-1.4.4.5/bevfusion_lidar_feature.onnx
 df55e869bed3ea3387653a3806cd6a0e56f6b78f5e9e5b39c20cd4d6c0b87432  oneplanner-1.4.4.5/ml_package_resworld.param.yaml
 3bff6538896e9b593cf0f0d7224153d5c442e0273ac3ca1e87e811ce9ba040c4  oneplanner-1.4.4.5/deployment_manifest.json
+07424ad38d2e3f6091c09234f85661afe0ef69d5865ed1b13b9bb022dec8948e  oneplanner-1.4.4.6/resworld_planner.simplified.onnx
+d701f6c37b44af6a04deab43535c0ff7ed81142def56126bd0df4690f4e57e8e  oneplanner-1.4.4.6/bevfusion_lidar_feature.onnx
+df55e869bed3ea3387653a3806cd6a0e56f6b78f5e9e5b39c20cd4d6c0b87432  oneplanner-1.4.4.6/ml_package_resworld.param.yaml
+93466d083a59a7487e9619f5fc2d3818e1c703f32a6e2d4cfdac3530f1e91302  oneplanner-1.4.4.6/deployment_manifest.json
 342eb8592d329640154a824a46c763d4e23ff13201ed4f6792fc6a771b1c5226  oneplanner-2.3.5.1/resworld_planner.simplified.onnx
 d1e5307b6907da1ce333a9ad60362fb2a6634dbf1f495b627e9f1e408ce6bc4e  oneplanner-2.3.5.1/camera_bev.onnx
 6ed581a5e55cdba37f9415e4e9ad9b6ad1bf7cd1281a88fc2ac3ce26783997d4  oneplanner-2.3.5.1/ml_package_resworld_camera.param.yaml
@@ -162,7 +167,7 @@ seconds. Build them all ahead, without starting Autoware:
 
 ```bash
 cd $WS && source install/setup.bash
-for v in 1.4.4.4 1.4.4.5; do
+for v in 1.4.4.4 1.4.4.5 1.4.4.6; do
   ros2 launch autoware_tensorrt_e2e e2e_planner_resworld.launch.xml data_path:=$DATA/oneplanner-$v \
     vehicle_info_param_path:=$VI build_only:=true
 done
@@ -180,7 +185,7 @@ the car's launch uses.
 ## 5. Start a model
 
 ```bash
-use 2.8.5.1          # the model's version: 1.4.4.4 | 1.4.4.5 | 2.3.5.1 | 2.3.5.2 | 2.8.5.1 | 2.8.5.0
+use 2.8.5.1          # the model's version: 1.4.4.4 | 1.4.4.5 | 1.4.4.6 | 2.3.5.1 | 2.3.5.2 | 2.8.5.1 | 2.8.5.0
 cd $WS && source install/setup.bash
 ros2 launch autoware_launch autoware.launch.xml <the car's usual arguments> planning_setting:=resworld resworld_sensor:=camera
 ```
@@ -297,6 +302,17 @@ The model directories `$DATA/oneplanner-*` can stay.
   dependencies image (CTest 53/53 on a GPU).
 - The LiDAR path is the same as on 11-27. 1.4.4.4 was replayed through the 11-27 node code and through this branch,
   back to back on the same machine. For plans at the same stamp, the median difference at 2 s was 0.001 m (p90 0.002).
+- The node was checked against the training code itself. A validation scene the models were trained and scored on was
+  replayed through the node, and the training code's own validation ran on exactly the frames the node planned.
+  - Inputs: lanes, route and map lines matched to 1–4 cm; camera intrinsics and extrinsics exactly; camera images to
+    0.4–0.6 grey levels of training's own resampling; the navigation-map tensors exactly (training's code on the
+    node's pose).
+  - Plans: the exported graph equals training's model; it only publishes the plan in the heading frame (a 2–7 mrad
+    turn, by design). Taking that out, the node's plan differs from training's by 1 cm at 2 s and 4 cm at 6 s
+    (medians), the TensorRT rounding of the camera BEV graph.
+  - One difference was fixed: the goal and the ego history were turned by the car's roll and pitch, which training
+    never does (up to 3 m for a goal 1 km ahead on Odaiba's slopes). With the fix, 1.4.4.4's plans on the 11-13 replay
+    moved by 1 mm at 2 s (median).
 - Each WebAuto release was pulled back and checked against the published files (sha256).
 - All models were replayed on the 11-13 taxi bags. The camera models ran at 10 Hz with 52 ms node time on a shared
   H100.
