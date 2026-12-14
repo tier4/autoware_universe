@@ -20,9 +20,12 @@ Autoware with that model's `resworld_sensor` (`lidar` or `camera`). Nothing is r
 WebAuto: project `prd_jt`, ML package `OnePlanner` (`22d5712f-c615-4135-a50b-ede4ab2764fc`). The release names are
 `20261214_resworld__oneplanner-<version>-jpntaxi` (1.4.4.4: `20261125_...`).
 
-- The camera models read the five surround cameras (`/sensing/camera/camera{1,5,6,7,8}/image_raw/compressed`) and no
-  point cloud. They have no detection head, so with `resworld_sensor:=camera` perception's own detection stage runs.
-  The LiDAR models replace that stage with their detection head, as on 11-27.
+- The camera models plan from the five surround cameras (`/sensing/camera/camera{1,5,6,7,8}/image_raw/compressed`).
+  Objects come from the same place in both modes: the LiDAR models replace perception's detection stage with their
+  detection head, as on 11-27, and in camera mode the node runs that same head from the LiDAR package directory
+  `$DATA/oneplanner-1.4.4.4` (the launch default; every 1.4.4.x package carries the same one) on the concatenated
+  cloud. The released camera packages are unchanged. `resworld_lidar_detection_model_path:=''` gives back perception's
+  own detector instead (step 6).
 - N1 and N2 do not read the HD map's lanes. They read the navigation map in their own directory. Localization still
   uses the point-cloud map as usual.
 - Every camera release also carries `fallback-camera_bev.float32-attention.onnx`. The node never reads it unless step 7
@@ -152,13 +155,13 @@ colcon build --symlink-install \
   --cmake-args -DCMAKE_BUILD_TYPE=Release
 ```
 
-| Package                      | Repository | Why                                                                                 |
-| ---------------------------- | ---------- | ----------------------------------------------------------------------------------- |
-| `autoware_tensorrt_e2e`      | universe   | the OnePlanner node: camera input, navigation map, the LiDAR path unchanged         |
-| `autoware_tensorrt_common`   | universe   | engine files are written atomically (a stopped build never leaves a broken engine)  |
-| `autoware_diffusion_planner` | universe   | map conversion options used by the node (the HD-map models' inputs are unchanged)   |
-| `tier4_planning_launch`      | launcher   | `resworld.launch.xml`: `resworld_sensor` picks the LiDAR or the camera launch       |
-| `autoware_launch`            | launcher   | `autoware.launch.xml` gains `resworld_sensor`; detection stage on for camera models |
+| Package                      | Repository | Why                                                                                |
+| ---------------------------- | ---------- | ---------------------------------------------------------------------------------- |
+| `autoware_tensorrt_e2e`      | universe   | the OnePlanner node: camera input, navigation map, LiDAR detection in camera mode  |
+| `autoware_tensorrt_common`   | universe   | engine files are written atomically (a stopped build never leaves a broken engine) |
+| `autoware_diffusion_planner` | universe   | map conversion options used by the node (the HD-map models' inputs are unchanged)  |
+| `tier4_planning_launch`      | launcher   | `resworld.launch.xml`: `resworld_sensor` picks the LiDAR or the camera launch      |
+| `autoware_launch`            | launcher   | `resworld_sensor`, `resworld_lidar_detection_model_path`; detection stage off      |
 
 ## 4. Build the TensorRT engines (once per model, while parked)
 
@@ -173,12 +176,15 @@ for v in 1.4.4.4 1.4.4.5 1.4.4.6; do
 done
 for v in 2.3.5.1 2.3.5.2 2.8.5.1 2.8.5.0; do
   ros2 launch autoware_tensorrt_e2e e2e_planner_resworld_camera.launch.xml data_path:=$DATA/oneplanner-$v \
-    vehicle_info_param_path:=$VI build_only:=true
+    vehicle_info_param_path:=$VI lidar_detection_model_path:=$DATA/oneplanner-1.4.4.4 build_only:=true
 done
 ls $DATA/oneplanner-*/*.engine
 ```
 
-Each run ends with `Build only mode enabled. Exiting after building the engine.` If a camera model ends with an error
+Each run ends with `Build only mode enabled. Exiting after building the engine.` A camera run also prints
+`BEV feature extractor in detection-only mode` (the LiDAR detection head, whose engine the LiDAR run above built) and
+builds its planner with TF32 on (`Planning stream at the device's highest priority` is printed at a real start, not
+here). If a camera model ends with an error
 about bfloat16 or `camera_bev` instead, see step 7. If `$VI` does not exist, use the `vehicle_info.param.yaml` that
 the car's launch uses.
 
@@ -221,15 +227,23 @@ ros2 topic hz /planning/turn_indicators_cmd                          # ~10 Hz
 N=/planning/trajectory_generator/neural_network_based_planner/tensorrt_e2e
 ros2 topic echo $N/debug/processing_time/total_ms --field data       # see the table
 ros2 topic echo $N/debug/sensor_latency_ms --field data
+ros2 topic hz /perception/object_recognition/detection/bevfusion/objects   # ~10 Hz in both modes
 ```
 
 |                            | LiDAR (L1-L3)                                                              | Camera (C1, C2, N1, N2)                                        |
 | -------------------------- | -------------------------------------------------------------------------- | -------------------------------------------------------------- |
 | `generator_name`           | `TensorrtE2eResworld_batch_0`                                              | `TensorrtE2eResworldCamera_batch_0`                            |
-| node                       | composed into `/pointcloud_container`                                      | a process of its own, `tensorrt_e2e`                           |
-| detection                  | `/perception/object_recognition/detection/bevfusion/objects` from the node | perception's usual detection stage                             |
-| `processing_time/total_ms` | well under 100 ms (the planner took ~27 ms on the 11-13 test)              | expected ~60-75 ms (camera BEV + planner); must stay under 100 |
+| node                       | composed into `/pointcloud_container`                                      | composed into `/pointcloud_container`                          |
+| detection                  | `/perception/object_recognition/detection/bevfusion/objects` from the node | the same topic from the node (1.4.4.4's detection head)        |
+| `processing_time/total_ms` | well under 100 ms (the planner took ~27 ms on the 11-13 test)              | expected ~50-75 ms (camera BEV + planner); must stay under 100 |
 | `sensor_latency_ms`        | ~150 ms                                                                    | ~190-270 ms (the last camera of a set arrives late; expected)  |
+
+In camera mode the planning pass runs on the GPU before the LiDAR detection (a high-priority stream); the
+detection fills the gaps and still publishes every cloud. Two fallbacks, each at the next start:
+
+- objects missing or late in camera mode: add `resworld_lidar_detection_model_path:=''` (perception's own detector
+  runs again, the camera node in its own process);
+- `processing_time/total_ms` above 100 ms in camera mode: the same argument, then, if still above, step 7.
 
 The camera node also reports `camera_bev.bev_graph_gpu_ms` and `camera_bev.absent_views` on its `inference_status`
 diagnostics (`ros2 topic echo /diagnostics | grep -A1 camera_bev`). `absent_views` must stay 0. A camera topic that
@@ -314,5 +328,10 @@ The model directories `$DATA/oneplanner-*` can stay.
     never does (up to 3 m for a goal 1 km ahead on Odaiba's slopes). With the fix, 1.4.4.4's plans on the 11-13 replay
     moved by 1 mm at 2 s (median).
 - Each WebAuto release was pulled back and checked against the published files (sha256).
+- Camera mode with the LiDAR detection head was replayed on an 11-13 taxi bag through the car's own sensing chain
+  (Hesai packets decoded and concatenated, the node composed into the container), the released 2.8.5.1 directory
+  unchanged and 1.4.4.5's extractor. Its objects equal LiDAR mode's on the same 551 clouds (counts 98.9 %, median
+  distance 0.000 m, labels 100 %), at 10 Hz. The camera plans ran at 10 Hz and were unchanged by the head. The TF32
+  planner moved them by 0.000 m at 2 s (median) and took 8.2 instead of 12.2 ms (H100); 2.3.5.2 loads the same way.
 - All models were replayed on the 11-13 taxi bags. The camera models ran at 10 Hz with 52 ms node time on a shared
   H100.
