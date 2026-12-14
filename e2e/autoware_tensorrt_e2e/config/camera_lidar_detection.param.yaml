@@ -1,0 +1,20 @@
+# Loaded by e2e_planner_resworld_camera.launch.xml when lidar_detection_model_path names a LiDAR ResWorld package
+# directory, after that package's ml_package_resworld.param.yaml (the extractor's and its detection head's network
+# description, from the one place it is written) and after the camera package's (which wins every key both set):
+# the LiDAR extractor's detection head runs beside the camera planner and publishes the detection stage's objects.
+/**:
+  ros__parameters:
+    sensor_inputs: ["camera_bev", "bev_feature"]
+    # The planning pass first on the shared GPU; the extractor fills the gaps.
+    high_priority_planning: true
+    # The planner's float32 layers on TF32 tensor cores: 0.4 mm at 2 s for 37 % less planner time.
+    planner_allow_tf32: true
+    bev_feature:
+      detection_only: true
+      extractor:
+        # The LiDAR package's graph; its TensorRT engine is the one LiDAR mode builds beside it.
+        onnx_path: $(var lidar_detection_model_path)/bevfusion_lidar_feature.onnx
+    postprocess:
+      turn_indicator:
+        # The LiDAR package names its planner's indicator output; the camera planner has none.
+        tensor: ""

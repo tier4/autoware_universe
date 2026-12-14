@@ -12,6 +12,15 @@
 
   <arg name="model_param_path" default="$(find-pkg-share autoware_tensorrt_e2e)/config/e2e_planner.param.yaml" description="deployment behaviour (model-agnostic)"/>
   <arg name="ml_package_param_path" default="$(var model_path)/ml_package_resworld_camera.param.yaml" description="network description, shipped with the artifacts"/>
+  <!-- A LiDAR ResWorld package directory (e.g. the car's $(var data_path)/../oneplanner-1.4.4.4): its extractor's
+       detection head runs beside the camera planner and publishes the detection stage's objects, so perception's own
+       detector can stay off. Its own ml_package describes the extractor; config/camera_lidar_detection.param.yaml
+       switches it to detection only. Empty: no detection here. -->
+  <arg name="lidar_detection_model_path" default=""/>
+  <let name="lidar_ml_package_param_path" value="$(var lidar_detection_model_path)/ml_package_resworld.param.yaml" if="$(eval &quot;'$(var lidar_detection_model_path)'!=''&quot;)"/>
+  <let name="lidar_ml_package_param_path" value="$(find-pkg-share autoware_tensorrt_e2e)/config/empty.param.yaml" if="$(eval &quot;'$(var lidar_detection_model_path)'==''&quot;)"/>
+  <let name="lidar_detection_param_path" value="$(find-pkg-share autoware_tensorrt_e2e)/config/camera_lidar_detection.param.yaml" if="$(eval &quot;'$(var lidar_detection_model_path)'!=''&quot;)"/>
+  <let name="lidar_detection_param_path" value="$(find-pkg-share autoware_tensorrt_e2e)/config/empty.param.yaml" if="$(eval &quot;'$(var lidar_detection_model_path)'==''&quot;)"/>
   <arg name="vehicle_info_param_path" default="$(find-pkg-share autoware_vehicle_info_utils)/config/vehicle_info.param.yaml"/>
   <arg name="build_only" default="false" description="shutdown node after the TensorRT engine files are built"/>
   <arg name="launch_prefix" default=""/>
@@ -55,7 +64,9 @@
   <arg name="target_container" default="" description="container to compose into, e.g. /pointcloud_container"/>
   <node pkg="autoware_tensorrt_e2e" exec="autoware_tensorrt_e2e_node" name="tensorrt_e2e" output="both" launch-prefix="$(var launch_prefix)" if="$(eval &quot;'$(var target_container)'==''&quot;)">
     <param from="$(var model_param_path)" allow_substs="true"/>
+    <param from="$(var lidar_ml_package_param_path)" allow_substs="true"/>
     <param from="$(var ml_package_param_path)" allow_substs="true"/>
+    <param from="$(var lidar_detection_param_path)" allow_substs="true"/>
     <param from="$(var vehicle_info_param_path)" allow_substs="true"/>
     <param name="build_only" value="$(var build_only)"/>
     <param name="use_sim_time" value="$(var use_sim_time)"/>
@@ -92,7 +103,9 @@
   <load_composable_node target="$(var target_container)" unless="$(eval &quot;'$(var target_container)'==''&quot;)">
     <composable_node pkg="autoware_tensorrt_e2e" plugin="autoware::tensorrt_e2e::TensorrtE2eNode" name="tensorrt_e2e">
       <param from="$(var model_param_path)" allow_substs="true"/>
+      <param from="$(var lidar_ml_package_param_path)" allow_substs="true"/>
       <param from="$(var ml_package_param_path)" allow_substs="true"/>
+      <param from="$(var lidar_detection_param_path)" allow_substs="true"/>
       <param from="$(var vehicle_info_param_path)" allow_substs="true"/>
       <param name="build_only" value="$(var build_only)"/>
       <param name="use_sim_time" value="$(var use_sim_time)"/>

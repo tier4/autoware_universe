@@ -455,6 +455,10 @@ void TensorrtE2eNode::initialize_pipeline()
   // A camera package with the LiDAR detection head (bev_feature.detection_only) asks for this: its planning pass
   // then outranks the extractor's kernels on the shared GPU. Off for everything else, LiDAR mode included.
   engine_config.high_priority_stream = declare_parameter<bool>("high_priority_planning", false);
+  // TF32 tensor cores for the planner's float32 layers. Off by default (the planner ships float32, TF32 off); the
+  // camera configuration turns it on: on the node's own inputs the plan moves by 0.4 mm at 2 s (median, 3 mm max)
+  // for 37 % less planner time, and training itself ran its matmuls in TF32.
+  engine_config.allow_tf32 = declare_parameter<bool>("planner_allow_tf32", false);
   engine_ = std::make_unique<InferenceEngine>(engine_config);
   if (engine_config.high_priority_stream) {
     RCLCPP_INFO(get_logger(), "Planning stream at the device's highest priority (high_priority_planning)");
