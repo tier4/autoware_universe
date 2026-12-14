@@ -452,7 +452,13 @@ void TensorrtE2eNode::initialize_pipeline()
   engine_config.precision = params_.precision;
   engine_config.max_workspace_size =
     static_cast<size_t>(params_.trt_workspace_mib) * 1024ULL * 1024ULL;
+  // A camera package with the LiDAR detection head (bev_feature.detection_only) asks for this: its planning pass
+  // then outranks the extractor's kernels on the shared GPU. Off for everything else, LiDAR mode included.
+  engine_config.high_priority_stream = declare_parameter<bool>("high_priority_planning", false);
   engine_ = std::make_unique<InferenceEngine>(engine_config);
+  if (engine_config.high_priority_stream) {
+    RCLCPP_INFO(get_logger(), "Planning stream at the device's highest priority (high_priority_planning)");
+  }
 
   {
     std::ostringstream manifest;

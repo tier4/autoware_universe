@@ -74,7 +74,14 @@ TensorDataType to_tensor_dtype(const nvinfer1::DataType dtype, const std::string
 InferenceEngine::InferenceEngine(const Config & config)
 {
   load_engine(config);
-  CHECK_CUDA_ERROR(cudaStreamCreate(&stream_));
+  if (config.high_priority_stream) {
+    int least = 0;
+    int greatest = 0;
+    CHECK_CUDA_ERROR(cudaDeviceGetStreamPriorityRange(&least, &greatest));
+    CHECK_CUDA_ERROR(cudaStreamCreateWithPriority(&stream_, cudaStreamDefault, greatest));
+  } else {
+    CHECK_CUDA_ERROR(cudaStreamCreate(&stream_));
+  }
 }
 
 InferenceEngine::~InferenceEngine()
