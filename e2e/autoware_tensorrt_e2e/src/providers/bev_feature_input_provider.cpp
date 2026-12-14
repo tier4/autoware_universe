@@ -133,7 +133,8 @@ BevFeatureInputProvider::BevFeatureInputProvider(rclcpp::Node & node) : node_(no
   declare_detection_params();
   detection_only_ = node_.declare_parameter<bool>("bev_feature.detection_only", false);
   if (detection_only_ && !detection_requested_) {
-    throw std::runtime_error("bev_feature.detection_only needs bev_feature.detection.enabled: true");
+    throw std::runtime_error(
+      "bev_feature.detection_only needs bev_feature.detection.enabled: true");
   }
 
   // Subscribe here, in the constructor, as autoware_bevfusion does -- not later from
@@ -239,7 +240,8 @@ std::vector<std::string> BevFeatureInputProvider::claim_inputs(
     CHECK_CUDA_ERROR(cudaEventCreate(&extraction_start_));
     CHECK_CUDA_ERROR(cudaEventCreate(&extraction_end_));
     if (!extractor_->detection_enabled()) {
-      // Detection is all this provider is here for: a graph without the head is refused, not run silently.
+      // Detection is all this provider is here for: a graph without the head is refused, not run
+      // silently.
       throw std::runtime_error(
         "bev_feature.detection_only: the extractor graph (" + extractor_config_.onnx_path +
         ") has no detection head outputs");
@@ -250,8 +252,9 @@ std::vector<std::string> BevFeatureInputProvider::claim_inputs(
     detection_time_pub_ = node_.create_publisher<autoware_internal_debug_msgs::msg::Float64Stamped>(
       "~/debug/processing_time/detection_ms", 1);
     RCLCPP_INFO_STREAM(
-      node_.get_logger(), "BEV feature extractor in detection-only mode: "
-                            << detection_config_.class_names.size() << " classes, published per cloud");
+      node_.get_logger(),
+      "BEV feature extractor in detection-only mode: " << detection_config_.class_names.size()
+                                                       << " classes, published per cloud");
     return {};
   }
   const TensorSpec * spec = find_spec(engine_inputs, history_tensor_name_);
@@ -405,8 +408,8 @@ void BevFeatureInputProvider::subscribe()
           history_ptr_ = nullptr;
         }
         if (detection_only_) {
-          // No pass reads this cloud: its objects go out now. A failed extraction is latched above and rethrown
-          // into the planner's pass by collect().
+          // No pass reads this cloud: its objects go out now. A failed extraction is latched above
+          // and rethrown into the planner's pass by collect().
           if (pending_feature_ && extraction_error_.empty()) {
             try {
               publish_detections();
@@ -539,7 +542,9 @@ void BevFeatureInputProvider::finish_tick()
   // proposals brought to the host, decoded and published -- once per LiDAR frame, in that
   // cloud's frame, as before; the planner never reads them, so nothing that consumes the
   // trajectory waits for them.
-  if (detection_only_ || !detection_postprocessor_ || !pending_feature_ || pending_detections_published_) {
+  if (
+    detection_only_ || !detection_postprocessor_ || !pending_feature_ ||
+    pending_detections_published_) {
     return;
   }
   publish_detections();

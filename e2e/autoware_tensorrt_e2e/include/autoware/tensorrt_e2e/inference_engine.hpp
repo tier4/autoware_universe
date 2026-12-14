@@ -59,9 +59,10 @@ public:
     //! centimetres under TF32. A camera BEV graph's float32 islands (projection, normalisations, attention) lose
     //! nothing measurable under it (cosine 0.99899 either way) and run in half the time (12.9 vs 27.7 ms, H100).
     bool allow_tf32{false};
-    //! Create the engine's stream at the device's highest priority. The node's tick runs on it (the planner and the
-    //! providers bound to it), so a camera planner beside a detection-only LiDAR extractor (default priority, its own
-    //! stream) gets the GPU first whenever both have work queued; the extractor fills the gaps.
+    //! Create the engine's stream at the device's highest priority. The node's tick runs on it (the
+    //! planner and the providers bound to it), so a camera planner beside a detection-only LiDAR
+    //! extractor (default priority, its own stream) gets the GPU first whenever both have work
+    //! queued; the extractor fills the gaps.
     bool high_priority_stream{false};
   };
 
