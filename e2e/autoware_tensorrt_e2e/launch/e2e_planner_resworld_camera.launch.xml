@@ -43,8 +43,17 @@
   <arg name="output_trajectory" default="~/output/trajectory"/>
   <arg name="output_trajectories" default="~/output/trajectories"/>
   <arg name="output_turn_indicators" default="~/output/turn_indicators"/>
+  <!-- A camera package whose ml_package lists bev_feature with detection_only (the LiDAR extractor's detection
+       head beside the camera planner) reads the concatenated cloud and publishes the detection stage's objects;
+       a package without it subscribes to nothing here. -->
+  <arg name="input_pointcloud" default="/sensing/lidar/concatenated/pointcloud"/>
+  <arg name="output_detected_objects" default="~/output/detected_objects"/>
 
-  <node pkg="autoware_tensorrt_e2e" exec="autoware_tensorrt_e2e_node" name="tensorrt_e2e" output="both" launch-prefix="$(var launch_prefix)">
+  <!-- A camera package with the LiDAR detection head reads the concatenated cloud, which cuda_blackboard hands over
+       only inside the process the CUDA concatenator runs in (see e2e_planner_resworld.launch.xml): name that container
+       here, as for the LiDAR model. Empty runs the node in its own process (a package without the head). -->
+  <arg name="target_container" default="" description="container to compose into, e.g. /pointcloud_container"/>
+  <node pkg="autoware_tensorrt_e2e" exec="autoware_tensorrt_e2e_node" name="tensorrt_e2e" output="both" launch-prefix="$(var launch_prefix)" if="$(eval &quot;'$(var target_container)'==''&quot;)">
     <param from="$(var model_param_path)" allow_substs="true"/>
     <param from="$(var ml_package_param_path)" allow_substs="true"/>
     <param from="$(var vehicle_info_param_path)" allow_substs="true"/>
@@ -76,5 +85,46 @@
     <remap from="~/output/trajectory" to="$(var output_trajectory)"/>
     <remap from="~/output/trajectories" to="$(var output_trajectories)"/>
     <remap from="~/output/turn_indicators" to="$(var output_turn_indicators)"/>
+    <remap from="~/input/pointcloud" to="$(var input_pointcloud)"/>
+    <remap from="~/input/pointcloud/cuda" to="$(var input_pointcloud)/cuda"/>
+    <remap from="~/output/detected_objects" to="$(var output_detected_objects)"/>
   </node>
+  <load_composable_node target="$(var target_container)" unless="$(eval &quot;'$(var target_container)'==''&quot;)">
+    <composable_node pkg="autoware_tensorrt_e2e" plugin="autoware::tensorrt_e2e::TensorrtE2eNode" name="tensorrt_e2e">
+      <param from="$(var model_param_path)" allow_substs="true"/>
+      <param from="$(var ml_package_param_path)" allow_substs="true"/>
+      <param from="$(var vehicle_info_param_path)" allow_substs="true"/>
+      <param name="build_only" value="$(var build_only)"/>
+      <param name="use_sim_time" value="$(var use_sim_time)"/>
+      <remap from="~/input/camera0/image/compressed" to="$(var input_camera0_image)/compressed"/>
+      <remap from="~/input/camera1/image/compressed" to="$(var input_camera1_image)/compressed"/>
+      <remap from="~/input/camera2/image/compressed" to="$(var input_camera2_image)/compressed"/>
+      <remap from="~/input/camera3/image/compressed" to="$(var input_camera3_image)/compressed"/>
+      <remap from="~/input/camera4/image/compressed" to="$(var input_camera4_image)/compressed"/>
+      <remap from="~/input/camera0/image" to="$(var input_camera0_image)"/>
+      <remap from="~/input/camera1/image" to="$(var input_camera1_image)"/>
+      <remap from="~/input/camera2/image" to="$(var input_camera2_image)"/>
+      <remap from="~/input/camera3/image" to="$(var input_camera3_image)"/>
+      <remap from="~/input/camera4/image" to="$(var input_camera4_image)"/>
+      <remap from="~/input/camera0/camera_info" to="$(var input_camera0_camera_info)"/>
+      <remap from="~/input/camera1/camera_info" to="$(var input_camera1_camera_info)"/>
+      <remap from="~/input/camera2/camera_info" to="$(var input_camera2_camera_info)"/>
+      <remap from="~/input/camera3/camera_info" to="$(var input_camera3_camera_info)"/>
+      <remap from="~/input/camera4/camera_info" to="$(var input_camera4_camera_info)"/>
+      <remap from="~/input/odometry" to="$(var input_odometry)"/>
+      <remap from="~/input/acceleration" to="$(var input_acceleration)"/>
+      <remap from="~/input/steering" to="$(var input_steering)"/>
+      <remap from="~/input/velocity" to="$(var input_velocity)"/>
+      <remap from="~/input/traffic_signals" to="$(var input_traffic_signals)"/>
+      <remap from="~/input/route" to="$(var input_route)"/>
+      <remap from="~/input/vector_map" to="$(var input_vector_map)"/>
+      <remap from="~/input/turn_indicators" to="$(var input_turn_indicators)"/>
+      <remap from="~/output/trajectory" to="$(var output_trajectory)"/>
+      <remap from="~/output/trajectories" to="$(var output_trajectories)"/>
+      <remap from="~/output/turn_indicators" to="$(var output_turn_indicators)"/>
+      <remap from="~/input/pointcloud" to="$(var input_pointcloud)"/>
+      <remap from="~/input/pointcloud/cuda" to="$(var input_pointcloud)/cuda"/>
+      <remap from="~/output/detected_objects" to="$(var output_detected_objects)"/>
+    </composable_node>
+  </load_composable_node>
 </launch>
