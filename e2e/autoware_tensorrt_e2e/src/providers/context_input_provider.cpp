@@ -23,6 +23,7 @@
 #include <autoware/lanelet2_utils/conversion.hpp>
 
 #include <algorithm>
+#include <cmath>
 #include <memory>
 #include <optional>
 #include <stdexcept>
@@ -81,6 +82,21 @@ void validate_shape(
       "Model input '" + spec.name + "' has shape " + shape_to_string(spec.shape) + "; expected " +
       shape_to_string(expected) + " (" + reason + ")");
   }
+}
+
+/// The planning frame as training builds it (devkit `global_to_ego`): the reference pose's x, y and yaw only.
+/// The full pose's roll and pitch would tilt far points out of it: on a 2 degree slope a goal 1 km ahead moves by
+/// metres, and the ego history 3 s back by centimetres.
+Eigen::Matrix4d planar_map_to_ego(const Eigen::Matrix4d & ego_to_map)
+{
+  const double yaw = std::atan2(ego_to_map(1, 0), ego_to_map(0, 0));
+  Eigen::Matrix4d planar = Eigen::Matrix4d::Identity();
+  planar(0, 0) = std::cos(yaw);
+  planar(0, 1) = -std::sin(yaw);
+  planar(1, 0) = std::sin(yaw);
+  planar(1, 1) = std::cos(yaw);
+  planar.block<3, 1>(0, 3) = ego_to_map.block<3, 1>(0, 3);
+  return dp::utils::inverse(planar);
 }
 
 }  // namespace
@@ -526,7 +542,8 @@ bool ContextInputProvider::collect_ego_tensors(
     const std::optional<rclcpp::Time> reference_time = ego.stamp;
     inputs["ego_agent_past"] = Tensor::from_host(
       ego_agent_past_shape_, dp::preprocess::create_ego_agent_past(
-                                   ego.reference_history, history_length, ego.map_to_ego, reference_time));
+                                   ego.reference_history, history_length, planar_map_to_ego(ego.ego_to_map),
+                                   reference_time));
   }
 
   if (!ego_current_state_shape_.empty()) {
@@ -703,7 +720,7 @@ bool ContextInputProvider::collect_route_tensors(
 
   if (!goal_pose_shape_.empty()) {
     const Eigen::Matrix4d goal_pose_map = dp::utils::pose_to_matrix4d(route_ptr_->goal_pose);
-    const Eigen::Matrix4d goal_pose_ego = ego.map_to_ego * goal_pose_map;
+    const Eigen::Matrix4d goal_pose_ego = planar_map_to_ego(ego.ego_to_map) * goal_pose_map;
     const auto [cos_yaw, sin_yaw] =
       dp::utils::rotation_matrix_to_cos_sin(goal_pose_ego.block<3, 3>(0, 0));
     inputs["goal_pose"] = Tensor::from_host(
