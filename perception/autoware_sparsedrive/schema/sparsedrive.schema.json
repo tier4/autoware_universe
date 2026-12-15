@@ -1,0 +1,480 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Parameters for sparsedrive",
+  "type": "object",
+  "definitions": {
+    "filter": {
+      "type": "object",
+      "properties": {
+        "classes": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Class names to filter out from the filtered output cloud.",
+          "uniqueItems": true
+        },
+        "output_format": {
+          "type": "string",
+          "description": "Filtered output point format. Empty string preserves the input format.",
+          "enum": ["", "xyzi", "xyzirc", "xyziradrt", "xyzircaedt"]
+        },
+        "apply_to_segmentation": {
+          "type": "boolean",
+          "description": "Whether to also remove filter.classes from the segmentation pointcloud output."
+        }
+      },
+      "required": ["classes", "output_format", "apply_to_segmentation"],
+      "additionalProperties": false
+    },
+    "post_process_params": {
+      "type": "object",
+      "properties": {
+        "use_velocity": {
+          "type": "boolean",
+          "description": "Publish the velocity predicted by the model. When false, the object twist is zero and has_twist is false, so trackers do not use it as a measurement."
+        }
+      },
+      "required": ["use_velocity"],
+      "additionalProperties": false
+    },
+    "detection_score_thresholds": {
+      "type": "object",
+      "properties": {
+        "distance_bin_upper_limits": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "exclusiveMinimum": 0.0
+          },
+          "description": "Ordered upper bounds of radial distance bins in meters.",
+          "minItems": 1
+        },
+        "min_confidence_scores": {
+          "type": "object",
+          "description": "Per-class arrays of minimum confidence scores, one value per distance bin.",
+          "additionalProperties": {
+            "type": "array",
+            "items": {
+              "type": "number",
+              "minimum": 0.0,
+              "maximum": 1.0
+            },
+            "minItems": 1
+          }
+        }
+      },
+      "required": ["distance_bin_upper_limits", "min_confidence_scores"],
+      "additionalProperties": false
+    },
+    "lidar": {
+      "type": "object",
+      "properties": {
+        "use": {
+          "anyOf": [
+            { "type": "boolean" },
+            { "type": "string", "pattern": "^\\$\\(var [A-Za-z0-9_]+\\)$" }
+          ],
+          "description": "Set by the launch argument of the same name. Read the lidar point cloud. A lidar model runs a frame per point cloud. The node needs it while no camera model exists."
+        },
+        "cloud_capacity": {
+          "type": "integer",
+          "description": "Point cloud buffer capacity. Must be at least the maximum expected number of points per frame.",
+          "minimum": 1
+        },
+        "encoder": {
+          "type": "object",
+          "properties": {
+            "onnx_path": {
+              "type": "string",
+              "description": "Path to the lidar encoder ONNX graph, relative to model_path unless absolute.",
+              "default": "lidar_encoder.onnx"
+            },
+            "engine_path": {
+              "type": "string",
+              "description": "Path to the lidar encoder TensorRT engine, relative to model_path unless absolute. Built from the graph when missing.",
+              "default": "lidar_encoder.engine"
+            },
+            "workspace_size": {
+              "type": "integer",
+              "description": "TensorRT builder workspace size in bytes of the lidar encoder.",
+              "exclusiveMinimum": 0,
+              "default": 8589934592
+            },
+            "trt_precision": {
+              "type": "string",
+              "description": "How TensorRT builds the engine of the lidar encoder. \"fp16\" and \"fp32\" request a precision for a weakly typed build, letting the builder assign tensor precisions. \"strongly-typed\" takes every tensor precision from the graph, for a graph exported with its own precisions.",
+              "enum": ["fp16", "fp32", "strongly-typed"],
+              "default": "fp16"
+            },
+            "voxels_num": {
+              "type": "array",
+              "items": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "description": "Voxel ranges used during inference [min, opt, max]. Deeper encoder stages are bounded by their grid capacity, with opt scaled accordingly.",
+              "default": [16000, 128000, 192000],
+              "minItems": 3,
+              "maxItems": 3
+            },
+            "pooled_voxels_num_max": {
+              "type": "array",
+              "items": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "description": "Voxel-count maximum per pooled encoder stage (one per pooling stride), non-increasing. Bounds the stage's TensorRT profile and buffers; the input is truncated to fit it.",
+              "default": [214000, 100000, 40000, 17000]
+            }
+          },
+          "required": [
+            "onnx_path",
+            "engine_path",
+            "workspace_size",
+            "trt_precision",
+            "voxels_num",
+            "pooled_voxels_num_max"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": ["use", "cloud_capacity", "encoder"],
+      "additionalProperties": false
+    },
+    "detection3d": {
+      "type": "object",
+      "properties": {
+        "use": {
+          "anyOf": [
+            { "type": "boolean" },
+            { "type": "string", "pattern": "^\\$\\(var [A-Za-z0-9_]+\\)$" }
+          ],
+          "description": "Set by the launch argument of the same name. Run the Sparse4D detection head. It publishes the detected objects and their tracks."
+        },
+        "onnx_path": {
+          "type": "string",
+          "description": "Path to the detection head ONNX graph, relative to model_path unless absolute.",
+          "default": "det3d_head.onnx"
+        },
+        "engine_path": {
+          "type": "string",
+          "description": "Path to the detection head TensorRT engine, relative to model_path unless absolute. Built from the graph when missing.",
+          "default": "det3d_head.engine"
+        },
+        "workspace_size": {
+          "type": "integer",
+          "description": "TensorRT builder workspace size in bytes of the detection head.",
+          "exclusiveMinimum": 0,
+          "default": 8589934592
+        },
+        "trt_precision": {
+          "type": "string",
+          "description": "How TensorRT builds the engine of the detection head. \"fp16\" and \"fp32\" request a precision for a weakly typed build, letting the builder assign tensor precisions. \"strongly-typed\" takes every tensor precision from the graph, for a graph exported with its own precisions.",
+          "enum": ["fp16", "fp32", "strongly-typed"],
+          "default": "strongly-typed"
+        },
+        "class_mapping": {
+          "type": "object",
+          "description": "Mapping from each detection3d.class_names entry to an ObjectClassification label. Keys must match class_names exactly and every class_names entry must be present.",
+          "additionalProperties": {
+            "type": "string",
+            "enum": [
+              "UNKNOWN",
+              "CAR",
+              "TRUCK",
+              "BUS",
+              "TRAILER",
+              "MOTORCYCLE",
+              "BICYCLE",
+              "PEDESTRIAN",
+              "ANIMAL",
+              "HAZARD",
+              "OVER_DRIVABLE",
+              "UNDER_DRIVABLE"
+            ]
+          },
+          "minProperties": 1
+        },
+        "post_process_params": {
+          "$ref": "#/definitions/post_process_params"
+        },
+        "detection_score_thresholds": {
+          "$ref": "#/definitions/detection_score_thresholds"
+        }
+      },
+      "required": ["use"],
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "use": {
+                "const": true
+              }
+            },
+            "required": ["use"]
+          },
+          "then": {
+            "required": ["class_mapping", "post_process_params", "detection_score_thresholds"]
+          }
+        }
+      ],
+      "additionalProperties": false
+    },
+    "online_map": {
+      "type": "object",
+      "properties": {
+        "use": {
+          "anyOf": [
+            { "type": "boolean" },
+            { "type": "string", "pattern": "^\\$\\(var [A-Za-z0-9_]+\\)$" }
+          ],
+          "description": "Set by the launch argument of the same name. Run the SparseDrive online map head. Needs detection3d.use, it shares the temporal state of the detection head."
+        },
+        "onnx_path": {
+          "type": "string",
+          "description": "Path to the online map head ONNX graph, relative to model_path unless absolute.",
+          "default": "online_map_head.onnx"
+        },
+        "engine_path": {
+          "type": "string",
+          "description": "Path to the online map head TensorRT engine, relative to model_path unless absolute. Built from the graph when missing.",
+          "default": "online_map_head.engine"
+        },
+        "workspace_size": {
+          "type": "integer",
+          "description": "TensorRT builder workspace size in bytes of the online map head.",
+          "exclusiveMinimum": 0,
+          "default": 4294967296
+        },
+        "trt_precision": {
+          "type": "string",
+          "description": "How TensorRT builds the engine of the online map head. \"fp16\" and \"fp32\" request a precision for a weakly typed build, letting the builder assign tensor precisions. \"strongly-typed\" takes every tensor precision from the graph, for a graph exported with its own precisions.",
+          "enum": ["fp16", "fp32", "strongly-typed"],
+          "default": "strongly-typed"
+        },
+        "score_threshold": {
+          "type": "number",
+          "description": "Smallest score of a polyline published on ~/output/online_map.",
+          "minimum": 0.0,
+          "maximum": 1.0,
+          "default": 0.3
+        }
+      },
+      "required": ["use"],
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "use": {
+                "const": true
+              }
+            },
+            "required": ["use"]
+          },
+          "then": {
+            "required": ["onnx_path", "engine_path", "workspace_size", "trt_precision", "score_threshold"]
+          }
+        }
+      ],
+      "additionalProperties": false
+    },
+    "motion": {
+      "type": "object",
+      "properties": {
+        "use": {
+          "anyOf": [
+            { "type": "boolean" },
+            { "type": "string", "pattern": "^\\$\\(var [A-Za-z0-9_]+\\)$" }
+          ],
+          "description": "Set by the launch argument of the same name. Run the SparseDrive motion head on the queries of the detection head. Needs detection3d.use, and online_map.use when its graph reads the map context."
+        },
+        "onnx_path": {
+          "type": "string",
+          "description": "Path to the motion head ONNX graph, relative to model_path unless absolute.",
+          "default": "motion_head.onnx"
+        },
+        "engine_path": {
+          "type": "string",
+          "description": "Path to the motion head TensorRT engine, relative to model_path unless absolute. Built from the graph when missing.",
+          "default": "motion_head.engine"
+        },
+        "workspace_size": {
+          "type": "integer",
+          "description": "TensorRT builder workspace size in bytes of the motion head.",
+          "exclusiveMinimum": 0,
+          "default": 4294967296
+        },
+        "trt_precision": {
+          "type": "string",
+          "description": "How TensorRT builds the engine of the motion head. \"fp16\" and \"fp32\" request a precision for a weakly typed build, letting the builder assign tensor precisions. \"strongly-typed\" takes every tensor precision from the graph, for a graph exported with its own precisions.",
+          "enum": ["fp16", "fp32", "strongly-typed"],
+          "default": "strongly-typed"
+        }
+      },
+      "required": ["use"],
+      "additionalProperties": false
+    },
+    "segmentation3d": {
+      "type": "object",
+      "properties": {
+        "use": {
+          "anyOf": [
+            { "type": "boolean" },
+            { "type": "string", "pattern": "^\\$\\(var [A-Za-z0-9_]+\\)$" }
+          ],
+          "description": "Set by the launch argument of the same name. Run the PTv3 decoder segmentation head on the lidar encoder stages. Needs lidar.use."
+        },
+        "onnx_path": {
+          "type": "string",
+          "description": "Path to the segmentation head ONNX graph, relative to model_path unless absolute.",
+          "default": "seg3d_head.onnx"
+        },
+        "engine_path": {
+          "type": "string",
+          "description": "Path to the segmentation head TensorRT engine, relative to model_path unless absolute. Built from the graph when missing.",
+          "default": "seg3d_head.engine"
+        },
+        "workspace_size": {
+          "type": "integer",
+          "description": "TensorRT builder workspace size in bytes of the segmentation head.",
+          "exclusiveMinimum": 0,
+          "default": 17179869184
+        },
+        "trt_precision": {
+          "type": "string",
+          "description": "How TensorRT builds the engine of the segmentation head. \"fp16\" and \"fp32\" request a precision for a weakly typed build, letting the builder assign tensor precisions. \"strongly-typed\" takes every tensor precision from the graph, for a graph exported with its own precisions.",
+          "enum": ["fp16", "fp32", "strongly-typed"],
+          "default": "fp16"
+        },
+        "source_reconstruction": {
+          "type": "string",
+          "description": "Controls mapping of voxel predictions back to source points. 'none' publishes one representative per voxel, 'partial' the cropped source points inside point_cloud_range and 'full' the full input cloud with unknown label 255 for out-of-range points.",
+          "enum": ["none", "partial", "full"]
+        },
+        "class_mapping": {
+          "type": "object",
+          "description": "Mapping from each segmentation3d.class_names entry to a PointCloudClassification value. Keys must match class_names exactly and every class_names entry must be present.",
+          "additionalProperties": {
+            "type": "string",
+            "enum": [
+              "CAR",
+              "TRUCK",
+              "BUS",
+              "MOTORCYCLE",
+              "BICYCLE",
+              "PEDESTRIAN",
+              "ANIMAL",
+              "HAZARD",
+              "FLAT_SURFACE",
+              "STRUCTURE",
+              "VEGETATION",
+              "NOISE",
+              "INVALID"
+            ]
+          },
+          "minProperties": 1
+        },
+        "filter": {
+          "$ref": "#/definitions/filter"
+        }
+      },
+      "required": ["use"],
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "use": {
+                "const": true
+              }
+            },
+            "required": ["use"]
+          },
+          "then": {
+            "required": ["source_reconstruction", "class_mapping", "filter"]
+          }
+        }
+      ],
+      "additionalProperties": false
+    },
+    "sparsedrive": {
+      "type": "object",
+      "properties": {
+        "model_path": {
+          "type": "string",
+          "description": "Directory of the ML package with the graph and the ml_package_<role>.param.yaml parameter file of every role. Relative graph and engine paths resolve against it."
+        },
+        "plugin_paths": {
+          "type": "array",
+          "description": "Paths to the TensorRT plugin shared libraries to load.",
+          "items": {
+            "type": "string",
+            "pattern": "\\.so$"
+          },
+          "minItems": 1
+        },
+        "world_frame_id": {
+          "type": "string",
+          "description": "Frame the temporal memory of the detection head relates the frames in. Read only with detection3d.use.",
+          "default": "map"
+        },
+        "camera": {
+          "$ref": "#/definitions/camera"
+        },
+        "lidar": {
+          "$ref": "#/definitions/lidar"
+        },
+        "detection3d": {
+          "$ref": "#/definitions/detection3d"
+        },
+        "online_map": {
+          "$ref": "#/definitions/online_map"
+        },
+        "motion": {
+          "$ref": "#/definitions/motion"
+        },
+        "segmentation3d": {
+          "$ref": "#/definitions/segmentation3d"
+        }
+      },
+      "required": [
+        "model_path",
+        "plugin_paths",
+        "world_frame_id",
+        "camera",
+        "lidar",
+        "detection3d",
+        "online_map",
+        "motion",
+        "segmentation3d"
+      ],
+      "additionalProperties": false
+    },
+    "camera": {
+      "type": "object",
+      "properties": {
+        "use": {
+          "anyOf": [
+            { "type": "boolean" },
+            { "type": "string", "pattern": "^\\$\\(var [A-Za-z0-9_]+\\)$" }
+          ],
+          "description": "Set by the launch argument of the same name. Read the camera images. No camera model exists yet, so the node rejects true."
+        }
+      },
+      "required": ["use"],
+      "additionalProperties": false
+    }
+  },
+  "properties": {
+    "/**": {
+      "type": "object",
+      "properties": {
+        "ros__parameters": {
+          "$ref": "#/definitions/sparsedrive"
+        }
+      },
+      "required": ["ros__parameters"],
+      "additionalProperties": false
+    }
+  }
+}

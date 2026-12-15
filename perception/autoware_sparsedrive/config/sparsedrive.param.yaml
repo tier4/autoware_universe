@@ -1,0 +1,102 @@
+/**:
+  ros__parameters:
+    # Directory of the ML package, relative graph and engine paths resolve against it
+    model_path: "$(var model_path)"
+    # The autoware_tensorrt_plugins of autoware_universe builds the sparse convolution plugins into
+    # the same library, there is no separate libautoware_tensorrt_plugins_spconv.so
+    plugin_paths:
+      - $(find-pkg-share autoware_tensorrt_plugins)/plugins/libautoware_tensorrt_plugins.so
+    # The world frame the temporal memory of the detection head relates the frames in
+    world_frame_id: map
+    camera:
+      # No camera model exists yet, true is rejected
+      use: $(var use_camera)
+    lidar:
+      use: $(var use_lidar)
+      cloud_capacity: 2000000
+      encoder:
+        onnx_path: "lidar_encoder.onnx"
+        engine_path: "lidar_encoder.engine"
+        workspace_size: 8589934592  # 8 GiB
+        trt_precision: fp16
+        voxels_num: [16000, 178000, 354000]
+        pooled_voxels_num_max: [214000, 100000, 40000, 17000]
+    detection3d:
+      use: $(var use_detection3d)
+      onnx_path: "det3d_head.onnx"
+      engine_path: "det3d_head.engine"
+      workspace_size: 8589934592  # 8 GiB
+      trt_precision: strongly-typed
+      # Mapping from detection3d.class_names to autoware_perception_msgs::msg::ObjectClassification.
+      class_mapping:
+        car: CAR
+        truck: TRUCK
+        bus: BUS
+        motorcycle: MOTORCYCLE
+        bicycle: BICYCLE
+        pedestrian: PEDESTRIAN
+        animal: ANIMAL
+        barrier: HAZARD
+        traffic_cone: HAZARD
+        debris: HAZARD
+      post_process_params:
+        use_velocity: true
+      detection_score_thresholds:
+        distance_bin_upper_limits: [50.0, 90.0, 121.0, 200.0]
+        min_confidence_scores:
+          car: [0.1, 0.1, 0.1, 0.1]
+          truck: [0.1, 0.1, 0.1, 0.1]
+          bus: [0.1, 0.1, 0.1, 0.1]
+          motorcycle: [0.1, 0.1, 0.1, 0.1]
+          bicycle: [0.1, 0.1, 0.1, 0.1]
+          pedestrian: [0.1, 0.1, 0.1, 0.1]
+          animal: [0.1, 0.1, 0.1, 0.1]
+          barrier: [0.1, 0.1, 0.1, 0.1]
+          traffic_cone: [0.1, 0.1, 0.1, 0.1]
+          debris: [0.1, 0.1, 0.1, 0.1]
+    # The online map head shares the temporal state of the detection head
+    online_map:
+      use: $(var use_online_map)
+      onnx_path: "online_map_head.onnx"
+      engine_path: "online_map_head.engine"
+      workspace_size: 4294967296  # 4 GiB
+      trt_precision: strongly-typed
+      # The smallest score of a published polyline
+      score_threshold: 0.3
+    # The motion head reads the queries of the detection head, and the map context when its graph
+    # attends to the map
+    motion:
+      use: $(var use_motion)
+      onnx_path: "motion_head.onnx"
+      engine_path: "motion_head.engine"
+      workspace_size: 4294967296  # 4 GiB
+      trt_precision: strongly-typed
+    segmentation3d:
+      use: $(var use_segmentation3d)
+      onnx_path: "seg3d_head.onnx"
+      engine_path: "seg3d_head.engine"
+      workspace_size: 17179869184  # 16 GiB
+      trt_precision: fp16
+      source_reconstruction: "partial"
+      # Mapping from segmentation3d.class_names to autoware::point_types::PointCloudClassification.
+      class_mapping:
+        car: CAR
+        truck: TRUCK
+        bus: BUS
+        motorcycle: MOTORCYCLE
+        bicycle: BICYCLE
+        pedestrian: PEDESTRIAN
+        animal: ANIMAL
+        barrier: STRUCTURE
+        traffic_cone: HAZARD
+        debris: HAZARD
+        driveable_flat: FLAT_SURFACE
+        non_driveable_flat: FLAT_SURFACE
+        vegetation: VEGETATION
+        manmade: STRUCTURE
+        vertical_thin: HAZARD
+        noise: NOISE
+      filter:
+        classes: ["driveable_flat", "non_driveable_flat", "noise"]
+        output_format: ""
+        apply_to_segmentation: true

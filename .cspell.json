@@ -29,6 +29,10 @@
     "retuned",
     "runpy",
     "timesteps",
-    "valinit"
+    "valinit",
+    "sparsedrive",
+    "Indice",
+    "centerness",
+    "yawness"
   ]
 }

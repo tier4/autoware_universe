@@ -1,0 +1,12 @@
+/**:
+  ros__parameters:
+    online_map:
+      class_names: ["divider", "boundary", "ped_crossing"]
+      num_anchor: 100
+      num_output: 100
+      num_temp_instances: 33
+      num_points: 20
+      embed_dims: 256
+      default_time_interval: 0.1
+      min_time_interval: 0.05
+      max_time_interval: 2.0

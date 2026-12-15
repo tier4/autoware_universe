@@ -1,0 +1,59 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Parameters of ml_package_motion_head.param.yaml, the motion head of a sparsedrive ML package",
+  "type": "object",
+  "definitions": {
+    "motion": {
+      "type": "object",
+      "description": "Motion head of a Sparse4D model: trajectories of every query and the history it carries from frame to frame.",
+      "properties": {
+        "step_seconds": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "description": "Time in seconds between two trajectory positions."
+        },
+        "agent_modes": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Trajectories of every query."
+        },
+        "agent_steps": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Positions of every trajectory."
+        },
+        "queue_length": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Past entries of every query the head carries."
+        },
+        "queue_stride": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Frames between two stored history entries."
+        }
+      },
+      "required": ["step_seconds", "agent_modes", "agent_steps", "queue_length", "queue_stride"],
+      "additionalProperties": false
+    }
+  },
+  "properties": {
+    "/**": {
+      "type": "object",
+      "properties": {
+        "ros__parameters": {
+          "type": "object",
+          "properties": {
+            "motion": {
+              "$ref": "#/definitions/motion"
+            }
+          },
+          "required": ["motion"],
+          "additionalProperties": false
+        }
+      },
+      "required": ["ros__parameters"],
+      "additionalProperties": false
+    }
+  }
+}

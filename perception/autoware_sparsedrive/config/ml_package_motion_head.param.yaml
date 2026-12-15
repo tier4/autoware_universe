@@ -1,0 +1,8 @@
+/**:
+  ros__parameters:
+    motion:
+      step_seconds: 0.5
+      agent_modes: 6
+      agent_steps: 12
+      queue_length: 3
+      queue_stride: 5

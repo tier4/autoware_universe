@@ -1,0 +1,92 @@
+autoware_system_design_format: 0.3.0
+
+# node information
+name: SparseDrive.node
+
+package:
+  name: autoware_sparsedrive
+  provider: autoware
+
+launch:
+  plugin: autoware::sparsedrive::SparseDriveNode
+  executable: autoware_sparsedrive_node
+  node_output: screen
+
+# interfaces
+# point clouds are transported over cuda_blackboard (CudaPointCloud2), shown as PointCloud2. Every
+# cuda_blackboard topic has a companion (.../cuda) of the same negotiated type. Outputs exist only for the
+# enabled heads, /tf is read only with the detection head.
+subscribers:
+  - name: ros_transform
+    message_type: tf2_msgs/msg/TFMessage
+    global: /tf
+  - name: pointcloud
+    message_type: sensor_msgs/msg/PointCloud2
+    remap_target: ~/input/lidar/pointcloud
+  - name: pointcloud_cuda
+    message_type: sensor_msgs/msg/PointCloud2
+    remap_target: ~/input/lidar/pointcloud/cuda
+
+publishers:
+  - name: objects
+    message_type: autoware_perception_msgs/msg/DetectedObjects
+    remap_target: ~/output/objects
+  - name: tracked_objects
+    message_type: autoware_perception_msgs/msg/TrackedObjects
+    remap_target: ~/output/tracked_objects
+  - name: predicted_objects
+    message_type: autoware_perception_msgs/msg/PredictedObjects
+    remap_target: ~/output/predicted_objects
+  - name: online_map
+    message_type: visualization_msgs/msg/MarkerArray
+    remap_target: ~/output/online_map
+  - name: pointcloud_filtered
+    message_type: sensor_msgs/msg/PointCloud2
+    remap_target: ~/output/pointcloud/filtered
+  - name: pointcloud_segmentation
+    message_type: sensor_msgs/msg/PointCloud2
+    remap_target: ~/output/pointcloud/segmentation
+  - name: pointcloud_visualization
+    message_type: sensor_msgs/msg/PointCloud2
+    remap_target: ~/output/pointcloud/visualization
+  - name: cyclic_time_ms
+    message_type: autoware_internal_debug_msgs/msg/Float64Stamped
+    remap_target: ~/debug/cyclic_time_ms
+  - name: pipeline_latency_ms
+    message_type: autoware_internal_debug_msgs/msg/Float64Stamped
+    remap_target: ~/debug/pipeline_latency_ms
+  - name: processing_time_preprocess_ms
+    message_type: autoware_internal_debug_msgs/msg/Float64Stamped
+    remap_target: ~/debug/processing_time/preprocess_ms
+  - name: processing_time_inference_ms
+    message_type: autoware_internal_debug_msgs/msg/Float64Stamped
+    remap_target: ~/debug/processing_time/inference_ms
+  - name: processing_time_postprocess_ms
+    message_type: autoware_internal_debug_msgs/msg/Float64Stamped
+    remap_target: ~/debug/processing_time/postprocess_ms
+  - name: processing_time_total_ms
+    message_type: autoware_internal_debug_msgs/msg/Float64Stamped
+    remap_target: ~/debug/processing_time/total_ms
+
+# parameters
+param_files:
+  - name: model_param_path
+    schema: schema/sparsedrive.schema.json
+    default: config/sparsedrive.param.yaml
+    allow_substs: true
+  # The node loads the parameter file of every enabled role from model_path, the launch file does not pass them
+  - name: lidar_encoder_ml_package
+    schema: schema/ml_package_lidar_encoder.schema.json
+    default: config/ml_package_lidar_encoder.param.yaml
+  - name: det3d_head_ml_package
+    schema: schema/ml_package_det3d_head.schema.json
+    default: config/ml_package_det3d_head.param.yaml
+  - name: online_map_head_ml_package
+    schema: schema/ml_package_online_map_head.schema.json
+    default: config/ml_package_online_map_head.param.yaml
+  - name: motion_head_ml_package
+    schema: schema/ml_package_motion_head.schema.json
+    default: config/ml_package_motion_head.param.yaml
+  - name: seg3d_head_ml_package
+    schema: schema/ml_package_seg3d_head.schema.json
+    default: config/ml_package_seg3d_head.param.yaml

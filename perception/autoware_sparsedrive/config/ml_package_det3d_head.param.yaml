@@ -1,0 +1,11 @@
+/**:
+  ros__parameters:
+    detection3d:
+      class_names: ["car", "truck", "bus", "motorcycle", "bicycle", "pedestrian", "animal", "barrier", "traffic_cone", "debris"]
+      num_anchor: 1800
+      num_temp_instances: 1200
+      embed_dims: 256
+      default_time_interval: 0.1
+      min_time_interval: 0.05
+      max_time_interval: 2.0
+      track_birth_score: 0.2

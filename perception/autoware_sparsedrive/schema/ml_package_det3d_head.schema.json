@@ -1,0 +1,87 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Parameters of ml_package_det3d_head.param.yaml, the detection3d head of a sparsedrive ML package",
+  "type": "object",
+  "definitions": {
+    "detection3d": {
+      "type": "object",
+      "properties": {
+        "class_names": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "minItems": 1,
+          "uniqueItems": true,
+          "description": "Detection class names in the model's output label order."
+        },
+        "num_anchor": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Sparse4D head: queries of every frame, one box each."
+        },
+        "num_temp_instances": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Sparse4D head: most confident queries carried to the next frame, fewer than num_anchor."
+        },
+        "embed_dims": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Sparse4D head: channels of every query feature."
+        },
+        "default_time_interval": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "description": "Sparse4D head: frame gap in seconds assumed for the first frame of a stream."
+        },
+        "min_time_interval": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "description": "Sparse4D head: smallest frame gap in seconds that continues the instance memory."
+        },
+        "max_time_interval": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "description": "Sparse4D head: largest frame gap in seconds that continues the instance memory, a longer gap restarts it."
+        },
+        "track_birth_score": {
+          "type": "number",
+          "minimum": 0.0,
+          "maximum": 1.0,
+          "description": "Sparse4D head: score from which a query without a track starts one. The model was trained with it, so the package carries the trained value."
+        }
+      },
+      "required": [
+        "class_names",
+        "num_anchor",
+        "num_temp_instances",
+        "embed_dims",
+        "default_time_interval",
+        "min_time_interval",
+        "max_time_interval",
+        "track_birth_score"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "properties": {
+    "/**": {
+      "type": "object",
+      "properties": {
+        "ros__parameters": {
+          "type": "object",
+          "properties": {
+            "detection3d": {
+              "$ref": "#/definitions/detection3d"
+            }
+          },
+          "required": ["detection3d"],
+          "additionalProperties": false
+        }
+      },
+      "required": ["ros__parameters"],
+      "additionalProperties": false
+    }
+  }
+}

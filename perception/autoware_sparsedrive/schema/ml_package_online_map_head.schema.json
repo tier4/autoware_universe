@@ -1,0 +1,93 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Parameters of ml_package_online_map_head.param.yaml, the online map head of a sparsedrive ML package",
+  "type": "object",
+  "definitions": {
+    "online_map": {
+      "type": "object",
+      "description": "Online map head of a SparseDrive model: map polylines of every query and the memory it carries from frame to frame.",
+      "properties": {
+        "class_names": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "minItems": 1,
+          "uniqueItems": true,
+          "description": "Polyline classes in the order of the map_classification channels."
+        },
+        "num_anchor": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Polyline queries of every frame."
+        },
+        "num_output": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Best scored (query, class) pairs decoded every frame, at most num_anchor x the number of classes."
+        },
+        "num_temp_instances": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Most confident queries carried to the next frame, fewer than num_anchor."
+        },
+        "num_points": {
+          "type": "integer",
+          "minimum": 2,
+          "description": "Points of every polyline, the map_prediction width is twice this."
+        },
+        "embed_dims": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Channels of every query feature."
+        },
+        "default_time_interval": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "description": "Frame gap in seconds assumed for the first frame of a stream, equal to the detection head one."
+        },
+        "min_time_interval": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "description": "Smallest frame gap in seconds that continues the memory, equal to the detection head one."
+        },
+        "max_time_interval": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "description": "Largest frame gap in seconds that continues the memory, equal to the detection head one."
+        }
+      },
+      "required": [
+        "class_names",
+        "num_anchor",
+        "num_output",
+        "num_temp_instances",
+        "num_points",
+        "embed_dims",
+        "default_time_interval",
+        "min_time_interval",
+        "max_time_interval"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "properties": {
+    "/**": {
+      "type": "object",
+      "properties": {
+        "ros__parameters": {
+          "type": "object",
+          "properties": {
+            "online_map": {
+              "$ref": "#/definitions/online_map"
+            }
+          },
+          "required": ["online_map"],
+          "additionalProperties": false
+        }
+      },
+      "required": ["ros__parameters"],
+      "additionalProperties": false
+    }
+  }
+}

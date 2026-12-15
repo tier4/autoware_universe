@@ -1,0 +1,127 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Parameters of ml_package_lidar_encoder.param.yaml, the lidar encoder of a sparsedrive ML package",
+  "type": "object",
+  "definitions": {
+    "lidar_encoder": {
+      "type": "object",
+      "properties": {
+        "point_cloud_range": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "description": "Range in meters of the pointcloud in meters [min_x, min_y, min_z, max_x, max_y, max_z].",
+          "default": [-76.8, -76.8, -3.0, 76.8, 76.8, 5.0],
+          "minItems": 6,
+          "maxItems": 6
+        },
+        "voxel_size": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "description": "Voxels size [x, y, z] in meters.",
+          "default": [0.3, 0.3, 8.0],
+          "minItems": 3,
+          "maxItems": 3
+        },
+        "max_points_per_voxel": {
+          "type": "integer",
+          "description": "Padded point slots per voxel; the graph averages the valid slots. Matches the training voxelizer.",
+          "default": 32,
+          "minimum": 1
+        },
+        "point_features": {
+          "type": "array",
+          "const": ["x", "y", "z", "intensity"],
+          "description": "Point channels the encoder reads in order, one lidar frame.",
+          "default": ["x", "y", "z", "intensity"]
+        },
+        "serialization_orders": {
+          "type": "array",
+          "items": [
+            {
+              "const": "z"
+            },
+            {
+              "const": "z-trans"
+            }
+          ],
+          "additionalItems": false,
+          "description": "Space-filling curve serialization orders used by the exported model.",
+          "default": ["z", "z-trans"],
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "pooling_strides": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "enum": [2]
+          },
+          "description": "Serialized pooling stride for each encoder downsampling stage.",
+          "default": [2, 2, 2, 2],
+          "minItems": 1
+        },
+        "enc_channels": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "description": "Encoder feature channels per stage, finest to deepest (pooling_strides size + 1 entries).",
+          "default": [32, 64, 128, 256, 512],
+          "minItems": 2
+        },
+        "patch_sizes": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "description": "Attention window per encoder stage, finest to deepest (pooling_strides size + 1 entries). Sizes the padded patch_order inputs.",
+          "default": [512, 512, 512, 512, 512],
+          "minItems": 2
+        }
+      },
+      "required": [
+        "point_cloud_range",
+        "voxel_size",
+        "max_points_per_voxel",
+        "point_features",
+        "serialization_orders",
+        "pooling_strides",
+        "enc_channels",
+        "patch_sizes"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "properties": {
+    "/**": {
+      "type": "object",
+      "properties": {
+        "ros__parameters": {
+          "type": "object",
+          "properties": {
+            "lidar": {
+              "type": "object",
+              "properties": {
+                "encoder": {
+                  "$ref": "#/definitions/lidar_encoder"
+                }
+              },
+              "required": ["encoder"],
+              "additionalProperties": false
+            }
+          },
+          "required": ["lidar"],
+          "additionalProperties": false
+        }
+      },
+      "required": ["ros__parameters"],
+      "additionalProperties": false
+    }
+  }
+}

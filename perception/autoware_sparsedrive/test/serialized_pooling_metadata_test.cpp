@@ -1,0 +1,727 @@
+// Copyright 2026 TIER IV, Inc.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+#include "autoware/sparsedrive/lidar/encoder_config.hpp"
+#include "autoware/sparsedrive/lidar/preprocess_kernel.hpp"
+#include "sparsedrive_test_fixture.hpp"
+
+#include <autoware/cuda_utils/cuda_unique_ptr.hpp>
+
+#include <cuda_runtime_api.h>
+#include <gtest/gtest.h>
+
+#include <algorithm>
+#include <cstddef>
+#include <cstdint>
+#include <map>
+#include <numeric>
+#include <string>
+#include <vector>
+
+namespace autoware::sparsedrive::lidar
+{
+namespace test
+{
+using namespace autoware::sparsedrive::test;  // NOLINT
+
+std::int64_t padded_count(const std::int64_t count, const std::int64_t patch_size)
+{
+  return (count + patch_size - 1) / patch_size * patch_size;
+}
+
+struct DeviceStage
+{
+  DeviceStage(
+    const std::size_t capacity, const std::size_t num_orders, const std::int64_t patch_size)
+  : indices(autoware::cuda_utils::make_unique<std::int64_t[]>(capacity)),
+    indptr(autoware::cuda_utils::make_unique<std::int64_t[]>(capacity + 1)),
+    head_indices(autoware::cuda_utils::make_unique<std::int64_t[]>(capacity)),
+    cluster(autoware::cuda_utils::make_unique<std::int64_t[]>(capacity)),
+    grid_coord(autoware::cuda_utils::make_unique<std::int32_t[]>(capacity * 3)),
+    serialized_code(autoware::cuda_utils::make_unique<std::int64_t[]>(capacity * num_orders)),
+    serialized_order(autoware::cuda_utils::make_unique<std::int64_t[]>(capacity * num_orders)),
+    serialized_inverse(autoware::cuda_utils::make_unique<std::int64_t[]>(capacity * num_orders)),
+    patch_order(
+      autoware::cuda_utils::make_unique<std::int64_t[]>(
+        padded_count(static_cast<std::int64_t>(capacity), patch_size) * num_orders))
+  {
+  }
+
+  SerializedPoolingDeviceStageView view()
+  {
+    return SerializedPoolingDeviceStageView{
+      indices.get(),    indptr.get(),          head_indices.get(),     cluster.get(),
+      grid_coord.get(), serialized_code.get(), serialized_order.get(), serialized_inverse.get(),
+      patch_order.get()};
+  }
+
+  CudaUniquePtr<std::int64_t[]> indices;
+  CudaUniquePtr<std::int64_t[]> indptr;
+  CudaUniquePtr<std::int64_t[]> head_indices;
+  CudaUniquePtr<std::int64_t[]> cluster;
+  CudaUniquePtr<std::int32_t[]> grid_coord;
+  CudaUniquePtr<std::int64_t[]> serialized_code;
+  CudaUniquePtr<std::int64_t[]> serialized_order;
+  CudaUniquePtr<std::int64_t[]> serialized_inverse;
+  CudaUniquePtr<std::int64_t[]> patch_order;
+};
+
+struct CpuStage
+{
+  std::vector<std::int64_t> indices;
+  std::vector<std::int64_t> indptr;
+  std::vector<std::int64_t> head_indices;
+  std::vector<std::int64_t> cluster;
+  std::vector<std::int32_t> grid_coord;
+  std::vector<std::int64_t> serialized_code;
+  std::vector<std::int64_t> serialized_order;
+  std::vector<std::int64_t> serialized_inverse;
+  std::vector<std::int64_t> patch_order;
+};
+
+// Host reimplementation of the exporter's build_patch_order (autoware-ml, encoders/ptv3.py); same
+// rule as fill_patch_order_kernel.
+std::vector<std::int64_t> make_patch_order_reference(
+  const std::vector<std::int64_t> & serialized_order, const std::size_t count,
+  const std::size_t num_orders, const std::int64_t patch_size)
+{
+  if (count == 0) {
+    return {};
+  }
+  const auto signed_count = static_cast<std::int64_t>(count);
+  const auto padded = padded_count(signed_count, patch_size);
+  const auto cycle = (patch_size + signed_count - 1) / signed_count * signed_count;
+  std::vector<std::int64_t> patch_order(num_orders * static_cast<std::size_t>(padded));
+  for (std::size_t order = 0; order < num_orders; ++order) {
+    for (std::int64_t slot = 0; slot < padded; ++slot) {
+      const auto source = slot < signed_count ? slot : (slot - patch_size + cycle) % signed_count;
+      patch_order[order * static_cast<std::size_t>(padded) + static_cast<std::size_t>(slot)] =
+        serialized_order[order * count + static_cast<std::size_t>(source)];
+    }
+  }
+  return patch_order;
+}
+
+// Literal vectors shared with the exporter's test (autoware-ml,
+// models/segmentation3d/tests/test_ptv3_encoder.py::PATCH_ORDER_GOLDEN_VECTORS), so a drift
+// between the two implementations shows up on either side. They pin make_patch_order_reference,
+// which the fixtures below compare the device kernel against.
+TEST(PatchOrderContract, MatchesTheExporterGoldenVectors)
+{
+  struct Case
+  {
+    std::int64_t patch_size;
+    std::size_t num_orders;
+    std::vector<std::int64_t> serialized_order;
+    std::vector<std::int64_t> expected;
+  };
+
+  // The deployed window over a five-voxel level: 507 tail slots cycling through the five tokens.
+  std::vector<std::int64_t> deployed_window{4, 0, 3, 1, 2};
+  for (int repeat = 0; repeat < 101; ++repeat) {
+    deployed_window.insert(deployed_window.end(), {1, 2, 4, 0, 3});
+  }
+  deployed_window.insert(deployed_window.end(), {1, 2});
+
+  const std::vector<Case> cases{
+    // below one window: the tail wraps around (cycle = 6 for count 3)
+    {4, 1, {0, 1, 2}, {0, 1, 2, 2}},
+    {4, 1, {2, 0, 1}, {2, 0, 1, 1}},
+    // exactly one window, and whole windows: nothing to pad
+    {4, 1, {3, 0, 2, 1}, {3, 0, 2, 1}},
+    {4, 1, {7, 0, 6, 1, 5, 2, 4, 3}, {7, 0, 6, 1, 5, 2, 4, 3}},
+    // one token into the last window (k * K + 1): borrows three backwards
+    {4, 1, {4, 0, 3, 1, 2}, {4, 0, 3, 1, 2, 0, 3, 1}},
+    // a partial last window: borrows the two before it
+    {4, 1, {5, 2, 7, 1, 0, 3}, {5, 2, 7, 1, 0, 3, 7, 1}},
+    // two rows are padded independently, each from its own entries
+    {4, 2, {0, 5, 2, 1, 4, 3, 3, 1, 5, 0, 2, 4}, {0, 5, 2, 1, 4, 3, 2, 1, 3, 1, 5, 0, 2, 4, 5, 0}},
+    {512, 1, {4, 0, 3, 1, 2}, deployed_window},
+  };
+
+  for (const auto & test_case : cases) {
+    const auto count = test_case.serialized_order.size() / test_case.num_orders;
+    EXPECT_EQ(
+      make_patch_order_reference(
+        test_case.serialized_order, count, test_case.num_orders, test_case.patch_size),
+      test_case.expected)
+      << "count " << count << ", patch_size " << test_case.patch_size;
+  }
+}
+
+// The input level's serialization as the device must emit it: per order, the ascending-code
+// ranking of the voxels (the identity for order 0, whose code the input is sorted by), its inverse
+// and its window-padded patch order.
+struct CpuInputLevel
+{
+  std::vector<std::int64_t> serialized_order;
+  std::vector<std::int64_t> serialized_inverse;
+  std::vector<std::int64_t> patch_order;
+};
+
+std::int32_t pooling_depth(const std::int64_t stride)
+{
+  std::int32_t depth = 0;
+  for (auto value = stride; value > 1; value >>= 1) {
+    ++depth;
+  }
+  return depth;
+}
+
+std::vector<std::int64_t> make_serialized_code(
+  const std::vector<std::int32_t> & grid_coord, const std::int32_t depth)
+{
+  const auto count = grid_coord.size() / 3;
+  std::vector<std::int64_t> code(2 * count);
+  for (std::size_t index = 0; index < count; ++index) {
+    const auto x = grid_coord[index * 3 + 0];
+    const auto y = grid_coord[index * 3 + 1];
+    const auto z = grid_coord[index * 3 + 2];
+    code[index] = serialize_coord(x, y, z, depth, false);
+    code[count + index] = serialize_coord(x, y, z, depth, true);
+  }
+  return code;
+}
+
+// generate_serialized_pooling_metadata requires its input sorted by order-0 serialized code (as
+// generateFeatures emits it), so hand-built levels must be sorted the same way.
+std::vector<std::int32_t> sort_grid_coord_by_order0(
+  const std::vector<std::int32_t> & grid_coord, const std::int32_t depth)
+{
+  const auto count = grid_coord.size() / 3;
+  std::vector<std::size_t> order(count);
+  std::iota(order.begin(), order.end(), 0);
+  const auto code_of = [&grid_coord, depth](const std::size_t index) {
+    return serialize_coord(
+      grid_coord[index * 3 + 0], grid_coord[index * 3 + 1], grid_coord[index * 3 + 2], depth,
+      false);
+  };
+  std::stable_sort(order.begin(), order.end(), [&code_of](const auto lhs, const auto rhs) {
+    return code_of(lhs) < code_of(rhs);
+  });
+
+  std::vector<std::int32_t> sorted(grid_coord.size());
+  for (std::size_t rank = 0; rank < count; ++rank) {
+    for (std::size_t coord = 0; coord < 3; ++coord) {
+      sorted[rank * 3 + coord] = grid_coord[order[rank] * 3 + coord];
+    }
+  }
+  return sorted;
+}
+
+std::vector<std::int64_t> stable_argsort(const std::vector<std::int64_t> & values)
+{
+  std::vector<std::int64_t> order(values.size());
+  std::iota(order.begin(), order.end(), 0);
+  std::stable_sort(order.begin(), order.end(), [&values](const auto lhs, const auto rhs) {
+    return values[static_cast<std::size_t>(lhs)] < values[static_cast<std::size_t>(rhs)];
+  });
+  return order;
+}
+
+CpuInputLevel make_input_level_reference(
+  const std::vector<std::int64_t> & serialized_code, const std::size_t num_orders,
+  const std::int64_t patch_size)
+{
+  const auto count = serialized_code.size() / std::max<std::size_t>(num_orders, 1);
+  CpuInputLevel level;
+  level.serialized_order.resize(num_orders * count);
+  level.serialized_inverse.resize(num_orders * count);
+  for (std::size_t order = 0; order < num_orders; ++order) {
+    const std::vector<std::int64_t> codes(
+      serialized_code.begin() + static_cast<std::ptrdiff_t>(order * count),
+      serialized_code.begin() + static_cast<std::ptrdiff_t>((order + 1) * count));
+    const auto sorted_order = stable_argsort(codes);
+    for (std::size_t rank = 0; rank < count; ++rank) {
+      level.serialized_order[order * count + rank] = sorted_order[rank];
+      level.serialized_inverse[order * count + static_cast<std::size_t>(sorted_order[rank])] =
+        static_cast<std::int64_t>(rank);
+    }
+  }
+  level.patch_order =
+    make_patch_order_reference(level.serialized_order, count, num_orders, patch_size);
+  return level;
+}
+
+CpuStage make_stage_reference(
+  const std::vector<std::int32_t> & grid_coord_in,
+  const std::vector<std::int64_t> & serialized_code_in, const std::size_t num_orders,
+  const std::int64_t stride, const std::int64_t patch_size)
+{
+  const auto input_count = grid_coord_in.size() / 3;
+  const auto depth = pooling_depth(stride);
+  std::vector<std::int64_t> pooled_keys(input_count);
+  for (std::size_t index = 0; index < input_count; ++index) {
+    pooled_keys[index] = serialized_code_in[index] >> (depth * 3);
+  }
+
+  std::vector<std::int64_t> unique_keys = pooled_keys;
+  std::sort(unique_keys.begin(), unique_keys.end());
+  unique_keys.erase(std::unique(unique_keys.begin(), unique_keys.end()), unique_keys.end());
+
+  std::map<std::int64_t, std::int64_t> key_to_cluster;
+  for (std::size_t index = 0; index < unique_keys.size(); ++index) {
+    key_to_cluster.emplace(unique_keys[index], static_cast<std::int64_t>(index));
+  }
+
+  CpuStage stage;
+  stage.cluster.resize(input_count);
+  stage.indptr.assign(unique_keys.size() + 1, 0);
+  for (std::size_t index = 0; index < input_count; ++index) {
+    const auto cluster = key_to_cluster.at(pooled_keys[index]);
+    stage.cluster[index] = cluster;
+    ++stage.indptr[static_cast<std::size_t>(cluster + 1)];
+  }
+  for (std::size_t index = 1; index < stage.indptr.size(); ++index) {
+    stage.indptr[index] += stage.indptr[index - 1];
+  }
+
+  stage.indices = stable_argsort(stage.cluster);
+  stage.head_indices.resize(unique_keys.size());
+  for (std::size_t segment = 0; segment < unique_keys.size(); ++segment) {
+    stage.head_indices[segment] = stage.indices[static_cast<std::size_t>(stage.indptr[segment])];
+  }
+
+  stage.grid_coord.resize(unique_keys.size() * 3);
+  stage.serialized_code.resize(num_orders * unique_keys.size());
+  for (std::size_t segment = 0; segment < unique_keys.size(); ++segment) {
+    const auto source = static_cast<std::size_t>(stage.head_indices[segment]);
+    for (std::size_t coord = 0; coord < 3; ++coord) {
+      stage.grid_coord[segment * 3 + coord] = grid_coord_in[source * 3 + coord] >> depth;
+    }
+    for (std::size_t order = 0; order < num_orders; ++order) {
+      stage.serialized_code[order * unique_keys.size() + segment] =
+        serialized_code_in[order * input_count + source] >> (depth * 3);
+    }
+  }
+
+  stage.serialized_order.resize(num_orders * unique_keys.size());
+  stage.serialized_inverse.resize(num_orders * unique_keys.size());
+  for (std::size_t order = 0; order < num_orders; ++order) {
+    std::vector<std::int64_t> order_codes(unique_keys.size());
+    for (std::size_t index = 0; index < unique_keys.size(); ++index) {
+      order_codes[index] = stage.serialized_code[order * unique_keys.size() + index];
+    }
+    const auto sorted_order = stable_argsort(order_codes);
+    for (std::size_t rank = 0; rank < sorted_order.size(); ++rank) {
+      const auto input_index = sorted_order[rank];
+      stage.serialized_order[order * unique_keys.size() + rank] = input_index;
+      stage.serialized_inverse[order * unique_keys.size() + static_cast<std::size_t>(input_index)] =
+        static_cast<std::int64_t>(rank);
+    }
+  }
+  stage.patch_order =
+    make_patch_order_reference(stage.serialized_order, unique_keys.size(), num_orders, patch_size);
+  return stage;
+}
+
+lidar::EncoderConfig make_test_config(
+  const std::vector<std::int64_t> & pooled_voxels_num_max = {32, 32})
+{
+  ConfigParams params;
+  params.cloud_capacity = 64;
+  params.voxels_num = {1, 16, 32};
+  params.pooled_voxels_num_max = pooled_voxels_num_max;
+  params.point_cloud_range = {0.0F, 0.0F, 0.0F, 64.0F, 64.0F, 64.0F};
+  params.segmentation_class_names = {"class"};
+  params.palette = {0, 0, 0};
+  params.filter_output_format = "XYZI";
+  params.source_reconstruction = "none";
+  return make_encoder_config(params);
+}
+
+lidar::EncoderConfig make_detection_test_config()
+{
+  ConfigParams params;
+  params.cloud_capacity = 8;
+  params.voxels_num = {1, 4, 8};
+  params.pooled_voxels_num_max = {8, 8, 8, 8};
+  params.point_cloud_range = {0.0F, 0.0F, 0.0F, 16.0F, 16.0F, 4.0F};
+  params.voxel_size = {1.0F, 1.0F, 1.0F};
+  params.pooling_strides = {2, 2, 2, 2};
+  params.enc_channels = {8, 16, 32, 64, 128};
+  params.patch_sizes = {4, 4, 4, 4, 4};
+  return make_encoder_config(params);
+}
+
+template <typename T>
+void expect_equal(
+  const std::vector<T> & actual, const std::vector<T> & expected, const std::string & name)
+{
+  EXPECT_EQ(actual, expected) << name;
+}
+
+void expect_all_in_range(
+  const std::vector<std::int64_t> & values, const std::int64_t upper_bound,
+  const std::string & name)
+{
+  for (std::size_t i = 0; i < values.size(); ++i) {
+    EXPECT_GE(values[i], 0) << name << " at index " << i;
+    EXPECT_LT(values[i], upper_bound) << name << " at index " << i;
+  }
+}
+
+void expect_permutation(const std::vector<std::int64_t> & values, const std::string & name)
+{
+  std::vector<std::int64_t> sorted = values;
+  std::sort(sorted.begin(), sorted.end());
+  std::vector<std::int64_t> expected(values.size());
+  std::iota(expected.begin(), expected.end(), 0);
+  EXPECT_EQ(sorted, expected) << name;
+}
+
+// A fixture whose serialization orders rank a level identically cannot detect an implementation
+// that returns the same row for every order, so require the orders to disagree.
+void expect_orders_diverge(
+  const std::vector<std::int64_t> & order, const std::size_t count, const std::size_t num_orders,
+  const std::string & name)
+{
+  ASSERT_GE(num_orders, 2u) << name;
+  const auto row = [&order, count](const std::size_t index) {
+    const auto begin = static_cast<std::ptrdiff_t>(index * count);
+    return std::vector<std::int64_t>(
+      order.begin() + begin, order.begin() + begin + static_cast<std::ptrdiff_t>(count));
+  };
+  const auto first = row(0);
+  for (std::size_t index = 1; index < num_orders; ++index) {
+    EXPECT_NE(first, row(index))
+      << name << ": serialization orders 0 and " << index << " rank this level identically, so the "
+      << "fixture cannot detect a wrong per-order derivation. Pick coordinates that vary in both x "
+      << "and y.";
+  }
+}
+
+// Device buffers of one generate_serialized_pooling_metadata call; grid_coord holds
+// `input_capacity` voxels, everything else max_num_voxels.
+struct MetadataBuffers
+{
+  MetadataBuffers(
+    const lidar::EncoderConfig & config, const std::size_t num_orders, std::size_t input_capacity)
+  : stage_count(config.pooling_strides_.size()),
+    grid_coord_d(autoware::cuda_utils::make_unique<std::int32_t[]>(input_capacity * 3)),
+    serialized_code_d(
+      autoware::cuda_utils::make_unique<std::int64_t[]>(
+        static_cast<std::size_t>(config.max_num_voxels_) * num_orders)),
+    stage_counts_d(autoware::cuda_utils::make_unique<std::int64_t[]>(stage_count + 1)),
+    stage_counts(
+      autoware::cuda_utils::make_unique_host<std::int64_t[]>(stage_count + 1, cudaHostAllocDefault))
+  {
+    for (std::size_t stage = 0; stage < stage_count; ++stage) {
+      stages.emplace_back(config.max_num_voxels_, num_orders, config.patch_sizes_[stage + 1]);
+    }
+    for (auto & stage : stages) {
+      stage_views.push_back(stage.view());
+    }
+  }
+
+  std::size_t stage_count;
+  CudaUniquePtr<std::int32_t[]> grid_coord_d;
+  CudaUniquePtr<std::int64_t[]> serialized_code_d;
+  CudaUniquePtr<std::int64_t[]> stage_counts_d;
+  autoware::cuda_utils::CudaUniquePtrHost<std::int64_t[]> stage_counts;
+  std::vector<DeviceStage> stages;
+  std::vector<SerializedPoolingDeviceStageView> stage_views;
+};
+
+class SerializedPoolingMetadataTest : public SparseDriveCudaTest
+{
+protected:
+  static constexpr std::size_t kNumOrders = 2;
+
+  // Uploads the sorted voxels (codes for the first max_num_voxels only, as generateFeatures does),
+  // generates the metadata and returns the level counts.
+  std::vector<std::int64_t> generate(
+    PreprocessCuda & preprocess, MetadataBuffers & buffers, const lidar::EncoderConfig & config,
+    const std::vector<std::int32_t> & grid_coord)
+  {
+    const auto coded =
+      std::min(grid_coord.size(), static_cast<std::size_t>(config.max_num_voxels_) * 3);
+    copy_to_device(buffers.grid_coord_d.get(), grid_coord);
+    copy_to_device(
+      buffers.serialized_code_d.get(),
+      make_serialized_code(
+        std::vector<std::int32_t>(
+          grid_coord.begin(), grid_coord.begin() + static_cast<std::ptrdiff_t>(coded)),
+        config.serialization_depth_));
+    preprocess.generate_serialized_pooling_metadata(
+      buffers.grid_coord_d.get(), buffers.serialized_code_d.get(),
+      static_cast<std::int64_t>(grid_coord.size() / 3), buffers.stage_views,
+      buffers.stage_counts_d.get(), buffers.stage_counts.get());
+    return {buffers.stage_counts.get(), buffers.stage_counts.get() + buffers.stage_count + 1};
+  }
+
+  // Checks every level against a CPU derivation from `grid_coord` (the kept prefix after a
+  // truncation). With `orders_diverge`, the two serialization orders must rank each level
+  // differently.
+  void expect_matches_cpu_reference(
+    const PreprocessCuda & preprocess, const MetadataBuffers & buffers,
+    const lidar::EncoderConfig & config, const std::vector<std::int32_t> & grid_coord,
+    const std::vector<std::int64_t> & stage_counts, const std::string & name,
+    const bool orders_diverge)
+  {
+    const auto serialized_code = make_serialized_code(grid_coord, config.serialization_depth_);
+    const auto count = grid_coord.size() / 3;
+    ASSERT_EQ(stage_counts[0], static_cast<std::int64_t>(count)) << name;
+
+    // The input level's own engine inputs: order 0 is the identity (the voxels arrive sorted by
+    // it), every other row a real argsort of its codes, and the patch order pads each row to
+    // whole attention windows.
+    if (count > 0) {
+      const auto expected =
+        make_input_level_reference(serialized_code, kNumOrders, config.patch_sizes_[0]);
+      const auto order =
+        copy_to_host(preprocess.input_level_serialized_order(), count * kNumOrders);
+      const auto prefix = name + " input level ";
+      expect_equal(order, expected.serialized_order, prefix + "serialized_order");
+      expect_equal(
+        copy_to_host(preprocess.input_level_serialized_inverse(), count * kNumOrders),
+        expected.serialized_inverse, prefix + "serialized_inverse");
+      const auto padded = static_cast<std::size_t>(
+        padded_count(static_cast<std::int64_t>(count), config.patch_sizes_[0]));
+      expect_equal(
+        copy_to_host(preprocess.input_level_patch_order(), padded * kNumOrders),
+        expected.patch_order, prefix + "patch_order");
+      if (orders_diverge && count >= 2) {
+        expect_orders_diverge(order, count, kNumOrders, prefix + "serialized_order");
+      }
+    }
+
+    std::vector<CpuStage> references;
+    references.push_back(make_stage_reference(
+      grid_coord, serialized_code, kNumOrders, config.pooling_strides_[0], config.patch_sizes_[1]));
+    for (std::size_t stage = 1; stage < buffers.stage_count; ++stage) {
+      references.push_back(make_stage_reference(
+        references[stage - 1].grid_coord, references[stage - 1].serialized_code, kNumOrders,
+        config.pooling_strides_[stage], config.patch_sizes_[stage + 1]));
+    }
+
+    for (std::size_t stage_index = 0; stage_index < references.size(); ++stage_index) {
+      const auto & expected = references[stage_index];
+      const auto & actual = buffers.stages[stage_index];
+      const auto in_count = static_cast<std::size_t>(stage_counts[stage_index]);
+      const auto out_count = static_cast<std::size_t>(stage_counts[stage_index + 1]);
+      const auto prefix = name + " stage " + std::to_string(stage_index) + " ";
+      ASSERT_EQ(out_count, expected.head_indices.size()) << prefix + "out_count";
+
+      const auto indices = copy_to_host(actual.indices.get(), in_count);
+      const auto indptr = copy_to_host(actual.indptr.get(), out_count + 1);
+      const auto head_indices = copy_to_host(actual.head_indices.get(), out_count);
+      const auto cluster = copy_to_host(actual.cluster.get(), in_count);
+      expect_all_in_range(indices, static_cast<std::int64_t>(in_count), prefix + "indices");
+      expect_all_in_range(
+        head_indices, static_cast<std::int64_t>(in_count), prefix + "head_indices");
+      expect_all_in_range(cluster, static_cast<std::int64_t>(out_count), prefix + "cluster");
+      EXPECT_TRUE(std::is_sorted(indptr.begin(), indptr.end())) << prefix + "indptr";
+      expect_equal(indices, expected.indices, prefix + "indices");
+      expect_equal(indptr, expected.indptr, prefix + "indptr");
+      expect_equal(head_indices, expected.head_indices, prefix + "head_indices");
+      expect_equal(cluster, expected.cluster, prefix + "cluster");
+      expect_equal(
+        copy_to_host(actual.grid_coord.get(), out_count * 3), expected.grid_coord,
+        prefix + "grid_coord");
+      expect_equal(
+        copy_to_host(actual.serialized_code.get(), out_count * kNumOrders),
+        expected.serialized_code, prefix + "serialized_code");
+      const auto order = copy_to_host(actual.serialized_order.get(), out_count * kNumOrders);
+      const auto inverse = copy_to_host(actual.serialized_inverse.get(), out_count * kNumOrders);
+      if (orders_diverge && out_count >= 2) {
+        expect_orders_diverge(
+          expected.serialized_order, out_count, kNumOrders, prefix + "reference serialized_order");
+      }
+      expect_equal(order, expected.serialized_order, prefix + "serialized_order");
+      expect_equal(inverse, expected.serialized_inverse, prefix + "serialized_inverse");
+      const auto padded = static_cast<std::size_t>(
+        padded_count(static_cast<std::int64_t>(out_count), config.patch_sizes_[stage_index + 1]));
+      expect_equal(
+        copy_to_host(actual.patch_order.get(), padded * kNumOrders), expected.patch_order,
+        prefix + "patch_order");
+      for (std::size_t order_index = 0; order_index < kNumOrders; ++order_index) {
+        const auto begin = static_cast<std::ptrdiff_t>(order_index * out_count);
+        const auto end = static_cast<std::ptrdiff_t>((order_index + 1) * out_count);
+        const auto suffix = prefix + "serialized_order " + std::to_string(order_index);
+        expect_permutation(
+          std::vector<std::int64_t>(order.begin() + begin, order.begin() + end), suffix);
+        expect_permutation(
+          std::vector<std::int64_t>(inverse.begin() + begin, inverse.begin() + end),
+          suffix + " inverse");
+      }
+    }
+  }
+};
+
+// The voxel coordinates of stage 3 stay inside the grid pooled three times, the BEV grid of the
+// stage the detection head reads.
+TEST_F(SerializedPoolingMetadataTest, StageGridCoord3StaysInsideThePooledGrid)
+{
+  const auto config = make_detection_test_config();
+  const auto grid_coord =
+    sort_grid_coord_by_order0({0, 0, 0, 15, 15, 0}, config.serialization_depth_);
+
+  PreprocessCuda preprocess(config, stream_);
+  MetadataBuffers buffers(config, kNumOrders, config.max_num_voxels_);
+  const auto stage_counts = generate(preprocess, buffers, config, grid_coord);
+
+  const std::size_t point_grid_coord_3_stage = 2;
+  const auto point_grid_coord_3_count =
+    static_cast<std::size_t>(stage_counts[point_grid_coord_3_stage + 1]);
+  const auto point_grid_coord_3 = copy_to_host(
+    buffers.stages[point_grid_coord_3_stage].grid_coord.get(), point_grid_coord_3_count * 3);
+  for (std::size_t i = 0; i < point_grid_coord_3_count; ++i) {
+    EXPECT_GE(point_grid_coord_3[i * 3 + 0], 0);
+    EXPECT_GE(point_grid_coord_3[i * 3 + 1], 0);
+    EXPECT_LT(point_grid_coord_3[i * 3 + 0], static_cast<std::int32_t>(config.grid_x_size_ >> 3));
+    EXPECT_LT(point_grid_coord_3[i * 3 + 1], static_cast<std::int32_t>(config.grid_y_size_ >> 3));
+  }
+}
+
+// 4x4x2 box: 32 voxels (exactly max_num_voxels) in four parent runs of eight, then one voxel.
+std::vector<std::int32_t> make_full_capacity_box()
+{
+  std::vector<std::int32_t> grid_coord;
+  for (std::int32_t x = 0; x < 4; ++x) {
+    for (std::int32_t y = 0; y < 4; ++y) {
+      for (std::int32_t z = 0; z < 2; ++z) {
+        grid_coord.insert(grid_coord.end(), {x, y, z});
+      }
+    }
+  }
+  return grid_coord;
+}
+
+// Hand-crafted voxel layouts against the CPU reference: each case pins one boundary of the
+// scan-based derivation, and the levels are small enough to verify by hand (stride-2 pooling
+// merges voxels whose grid coordinates match after one right-shift per stage).
+TEST_F(SerializedPoolingMetadataTest, MatchesCpuReferenceForEdgeCaseClouds)
+{
+  const auto config = make_test_config();
+  ASSERT_EQ(config.max_num_voxels_, 32);
+
+  struct EdgeCase
+  {
+    std::string name;
+    // Unique (x, y, z) triplets in any order (the pipeline never emits duplicate voxels); sorted
+    // by order-0 code before upload.
+    std::vector<std::int32_t> grid_coord;
+    // Hand-verified voxel count per level: input, then one entry per pooling stage.
+    std::vector<std::int64_t> expected_stage_counts;
+    // Whether every level of two or more voxels must satisfy expect_orders_diverge.
+    bool orders_diverge;
+  };
+
+  const std::vector<EdgeCase> cases = {
+    // The input-level sorts and every run are skipped; all levels stay empty.
+    {"empty input", {}, {0, 0, 0}, false},
+    // One run of length 1 per level; all metadata is the identity mapping.
+    {"single voxel", {5, 3, 1}, {1, 1, 1}, false},
+    // A full 2x2x2 block: the whole level is a single run and collapses to one voxel.
+    {"one full parent",
+     {0, 0, 0, 1, 0, 0, 0, 1, 0, 1, 1, 0, 0, 0, 1, 1, 0, 1, 0, 1, 1, 1, 1, 1},
+     {8, 1, 1},
+     false},
+    // Voxels spaced four cells apart never share a parent: every run has length 1 and no stage
+    // merges anything.
+    {"no merging", {0, 0, 0, 4, 0, 0, 8, 0, 0, 12, 0, 0}, {4, 4, 4}, false},
+    // Parent runs of length 3, 1 and 2 in level order: multi-voxel runs at both ends of the
+    // level with a single-voxel run in between, then everything merges into one voxel.
+    {"mixed run lengths", {0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 2, 0, 2, 0, 0, 3, 1, 1}, {6, 3, 1}, true},
+    // "z" and "z-trans" rank every level differently and every stage merges.
+    {"onnx-facing input",
+     {3, 0, 2, 3, 1, 3, 0, 5, 2, 4, 2, 0, 5, 2, 1, 5, 3, 0, 4, 3, 3, 5, 4, 1, 4, 4, 2, 5, 4, 2},
+     {10, 6, 4},
+     true},
+    {"full capacity", make_full_capacity_box(), {32, 4, 1}, true},
+  };
+
+  PreprocessCuda preprocess(config, stream_);
+  MetadataBuffers buffers(config, kNumOrders, config.max_num_voxels_);
+  for (const auto & edge_case : cases) {
+    const auto grid_coord =
+      sort_grid_coord_by_order0(edge_case.grid_coord, config.serialization_depth_);
+    const auto stage_counts = generate(preprocess, buffers, config, grid_coord);
+    ASSERT_EQ(stage_counts, edge_case.expected_stage_counts) << edge_case.name;
+    expect_matches_cpu_reference(
+      preprocess, buffers, config, grid_coord, stage_counts, edge_case.name,
+      edge_case.orders_diverge);
+  }
+}
+
+// Keeping the first `cap` voxels of a pooled level keeps `indptr[cap]` voxels of the finer level,
+// down to the input; the metadata is then rebuilt from that input prefix.
+TEST_F(SerializedPoolingMetadataTest, TruncatesTheInputSoEveryLevelFitsItsCapacity)
+{
+  struct TruncationCase
+  {
+    std::string name;
+    std::vector<std::int32_t> grid_coord;
+    // pooled_voxels_num_max, one per pooling stage.
+    std::vector<std::int64_t> pooled_max;
+    // Expected count per level: input, then one per pooling stage.
+    std::vector<std::int64_t> expected_stage_counts;
+  };
+
+  // Never merge: every level has one voxel per input voxel.
+  const std::vector<std::int32_t> no_merging = {0, 0, 0, 4, 0, 0, 8, 0, 0, 12, 0, 0};
+  // Parent runs of length 3, 1 and 2 (indptr [0, 3, 4, 6]), then one voxel.
+  const std::vector<std::int32_t> mixed_runs = {0, 0, 0, 1, 0, 0, 0, 1, 0,
+                                                0, 2, 0, 2, 0, 0, 3, 1, 1};
+  // 40 non-merging voxels, more than max_num_voxels (32).
+  std::vector<std::int32_t> over_long;
+  for (std::int32_t index = 0; index < 40; ++index) {
+    over_long.insert(over_long.end(), {index % 16 * 4, index / 16 * 4, 0});
+  }
+
+  const std::vector<TruncationCase> cases = {
+    {"non-binding caps", no_merging, {32, 32}, {4, 4, 4}},
+    {"level exactly at cap", no_merging, {4, 4}, {4, 4, 4}},
+    // Level 1 capped at 3 keeps indptr_0[3] = 3 input voxels.
+    {"level 1 binds", no_merging, {3, 3}, {3, 3, 3}},
+    // Level 2 capped at 2 -> indptr_1[2] = 2 -> indptr_0[2] = 2.
+    {"level 2 binds", no_merging, {32, 2}, {2, 2, 2}},
+    // The tighter chain (level 2) wins.
+    {"both levels bind", no_merging, {3, 1}, {1, 1, 1}},
+    // Level 1 capped at 2 keeps the runs of length 3 and 1: indptr_0[2] = 4 input voxels.
+    {"partial runs kept whole", mixed_runs, {2, 2}, {4, 2, 1}},
+    // Level 1 capped at 2 keeps two runs of 8.
+    {"full capacity box", make_full_capacity_box(), {2, 1}, {16, 2, 1}},
+    // Input level clamped to max_num_voxels.
+    {"input clamp", over_long, {32, 32}, {32, 32, 32}},
+    {"empty input", {}, {1, 1}, {0, 0, 0}},
+  };
+
+  for (const auto & truncation_case : cases) {
+    const auto config = make_test_config(truncation_case.pooled_max);
+    const auto grid_coord =
+      sort_grid_coord_by_order0(truncation_case.grid_coord, config.serialization_depth_);
+    const auto num_voxels = grid_coord.size() / 3;
+
+    PreprocessCuda preprocess(config, stream_);
+    MetadataBuffers buffers(
+      config, kNumOrders, std::max(static_cast<std::size_t>(config.max_num_voxels_), num_voxels));
+    const auto stage_counts = generate(preprocess, buffers, config, grid_coord);
+    ASSERT_EQ(stage_counts, truncation_case.expected_stage_counts) << truncation_case.name;
+    for (std::size_t level = 0; level <= buffers.stage_count; ++level) {
+      EXPECT_LE(stage_counts[level], config.stage_voxel_capacity(level))
+        << truncation_case.name << " level " << level;
+    }
+
+    // The metadata must equal a fresh derivation from the kept input prefix.
+    const std::vector<std::int32_t> kept_grid_coord(
+      grid_coord.begin(), grid_coord.begin() + static_cast<std::ptrdiff_t>(stage_counts[0] * 3));
+    expect_matches_cpu_reference(
+      preprocess, buffers, config, kept_grid_coord, stage_counts, truncation_case.name, false);
+  }
+}
+
+}  // namespace test
+}  // namespace autoware::sparsedrive::lidar

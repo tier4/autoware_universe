@@ -1,0 +1,61 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Parameters of ml_package_seg3d_head.param.yaml, the segmentation3d head of a sparsedrive ML package",
+  "type": "object",
+  "definitions": {
+    "segmentation3d": {
+      "type": "object",
+      "properties": {
+        "class_names": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Segmentation class names.",
+          "minItems": 1,
+          "uniqueItems": true
+        },
+        "palette": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 255
+          },
+          "description": "Flat RGB palette for visualization output. Must contain 3 values per class."
+        },
+        "dec_depths": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "description": "Decoder attention-block counts per stage; stages with blocks add serialization-metadata inputs to the seg-head engine.",
+          "default": [0, 0, 0, 0],
+          "minItems": 1
+        }
+      },
+      "required": ["class_names", "palette", "dec_depths"],
+      "additionalProperties": false
+    }
+  },
+  "properties": {
+    "/**": {
+      "type": "object",
+      "properties": {
+        "ros__parameters": {
+          "type": "object",
+          "properties": {
+            "segmentation3d": {
+              "$ref": "#/definitions/segmentation3d"
+            }
+          },
+          "required": ["segmentation3d"],
+          "additionalProperties": false
+        }
+      },
+      "required": ["ros__parameters"],
+      "additionalProperties": false
+    }
+  }
+}
