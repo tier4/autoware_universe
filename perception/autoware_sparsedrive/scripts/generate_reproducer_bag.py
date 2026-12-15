@@ -14,9 +14,11 @@
 # limitations under the License.
 """Run SparseDrive over a rosbag offline and write a bag for perception_reproducer.
 
-The node reads the point clouds of the input bag one frame at a time, so no frame drops whatever
-the inference time. Its predicted objects lie in the frame of the point cloud, this script moves
-them into the world frame with the TF of the bag and writes them as
+With --run-sensing, the sensing stack of the logging simulator first decodes the lidar packets of
+the input bag and the concatenated point clouds are recorded into a cloud bag. The node then reads
+the point clouds one frame at a time, so no frame drops whatever the inference time. Its predicted
+objects lie in the frame of the point cloud, this script moves them into the world frame with the
+TF of the bags, or with the ego odometry when no TF holds the ego pose, and writes them as
 /perception/object_recognition/objects, which perception_reproducer replays when it does not run
 with the tracked_object option.
 """
@@ -25,6 +27,7 @@ import argparse
 from dataclasses import dataclass
 import os
 from pathlib import Path
+import shutil
 import signal
 import subprocess
 import sys
@@ -37,6 +40,8 @@ from xml.sax.saxutils import quoteattr
 
 from autoware_perception_msgs.msg import PredictedObjects
 from builtin_interfaces.msg import Time as TimeMsg
+from geometry_msgs.msg import TransformStamped
+from nav_msgs.msg import Odometry
 import numpy as np
 import rclpy
 from rclpy.duration import Duration
@@ -48,6 +53,7 @@ from rclpy.qos import ReliabilityPolicy
 from rclpy.serialization import deserialize_message
 from rclpy.serialization import serialize_message
 from rclpy.time import Time
+from rosbag2_interfaces.srv import Resume
 import rosbag2_py
 from sensor_msgs.msg import PointCloud2
 from tf2_msgs.msg import TFMessage
@@ -229,10 +235,14 @@ def launch_node(args) -> subprocess.Popen:
     wrapper = tempfile.NamedTemporaryFile("w", suffix=".launch.xml", delete=False)
     wrapper.write("\n".join(lines) + "\n")
     wrapper.close()
-    return subprocess.Popen(["ros2", "launch", wrapper.name], start_new_session=True)
+    return start_process(["ros2", "launch", wrapper.name])
 
 
-def stop_node(process: subprocess.Popen) -> None:
+def start_process(command: List[str]) -> subprocess.Popen:
+    return subprocess.Popen(command, start_new_session=True)
+
+
+def stop_process(process: subprocess.Popen) -> None:
     if process.poll() is not None:
         return
     os.killpg(process.pid, signal.SIGINT)
@@ -243,56 +253,205 @@ def stop_node(process: subprocess.Popen) -> None:
         process.wait()
 
 
-def wait_for_node(runner: OfflineRunner, process: subprocess.Popen, timeout: float) -> None:
+def wait_until(ready, process: subprocess.Popen, timeout: float, what: str) -> None:
     deadline = time.monotonic() + timeout
-    while (
-        runner.cloud_pub.get_subscription_count() == 0 or runner.count_publishers(OUTPUT_TOPIC) == 0
-    ):
+    while not ready():
         if process.poll() is not None:
-            raise RuntimeError("The SparseDrive node exited before it was ready.")
+            raise RuntimeError(f"{what} exited before it was ready.")
         if time.monotonic() > deadline:
-            raise RuntimeError("The SparseDrive node was not ready in time.")
+            raise RuntimeError(f"{what} was not ready in time.")
         time.sleep(0.5)
+
+
+def wait_for_node(runner: OfflineRunner, process: subprocess.Popen, timeout: float) -> None:
+    wait_until(
+        lambda: runner.cloud_pub.get_subscription_count() > 0
+        and runner.count_publishers(OUTPUT_TOPIC) > 0,
+        process,
+        timeout,
+        "The SparseDrive node",
+    )
     # Leave the node time to discover the subscription to its output
     time.sleep(2.0)
 
 
-def load_tf(uri: str):
+# Sensing -------------------------------------------------------------------------------------
+
+
+def run_sensing(args, runner: OfflineRunner, cloud_bag: str) -> None:
+    """Decode the lidar packets of the input bag into a bag of concatenated point clouds."""
+    map_path = args.map_path or tempfile.mkdtemp()
+    sensing = start_process(
+        [
+            "ros2",
+            "launch",
+            "autoware_launch",
+            "logging_simulator.launch.xml",
+            f"map_path:={map_path}",
+            f"vehicle_model:={args.vehicle_model}",
+            f"sensor_model:={args.sensor_model}",
+            "vehicle:=true",
+            "system:=false",
+            "map:=false",
+            "sensing:=true",
+            "localization:=false",
+            "perception:=false",
+            "planning:=false",
+            "control:=false",
+            "rviz:=false",
+        ]
+    )
+    recorder = None
+    player = None
+    try:
+        wait_until(
+            lambda: runner.count_publishers(args.pointcloud_topic) > 0,
+            sensing,
+            args.startup_timeout,
+            "The sensing stack",
+        )
+        # Leave the other composable nodes of the pipeline time to load
+        time.sleep(args.sensing_settle_time)
+        recorder = start_process(
+            [
+                "ros2",
+                "bag",
+                "record",
+                "--use-sim-time",
+                "-s",
+                "mcap",
+                "-o",
+                cloud_bag,
+                args.pointcloud_topic,
+                "/tf_static",
+            ]
+        )
+        # The recorder subscribes once /clock runs, which the paused player already publishes
+        player = start_process(
+            [
+                "ros2",
+                "bag",
+                "play",
+                args.input,
+                "--clock",
+                "100",
+                "--rate",
+                str(args.sensing_rate),
+                "--start-paused",
+            ]
+        )
+        wait_until(
+            lambda: runner.count_subscribers(args.pointcloud_topic) > 0,
+            recorder,
+            60.0,
+            "The recorder",
+        )
+        time.sleep(2.0)
+        resume = runner.create_client(Resume, "/rosbag2_player/resume")
+        if not resume.wait_for_service(timeout_sec=60.0):
+            raise RuntimeError("The player offers no resume service.")
+        resume.call(Resume.Request())
+        if player.wait() != 0:
+            raise RuntimeError("The player failed.")
+        # The last frames are still in the pipeline
+        time.sleep(3.0)
+    finally:
+        for process in (player, recorder, sensing):
+            if process is not None:
+                stop_process(process)
+
+
+# TF ------------------------------------------------------------------------------------------
+
+
+@dataclass
+class TfData:
+    buffer: tf2_ros.Buffer
+    static: TFMessage
+    dynamic: List  # (bag timestamp, TFMessage), sorted
+
+
+def odometry_to_transform(odometry: Odometry, world_frame: str, base_frame: str):
+    transform = TransformStamped()
+    transform.header.stamp = odometry.header.stamp
+    transform.header.frame_id = odometry.header.frame_id or world_frame
+    transform.child_frame_id = odometry.child_frame_id or base_frame
+    position = odometry.pose.pose.position
+    transform.transform.translation.x = position.x
+    transform.transform.translation.y = position.y
+    transform.transform.translation.z = position.z
+    transform.transform.rotation = odometry.pose.pose.orientation
+    return transform
+
+
+def load_tf(args, bags: List[str], logger) -> TfData:
     buffer = tf2_ros.Buffer(cache_time=Duration(seconds=24 * 3600))
     static = {}
-    reader = open_reader(uri, ["/tf", "/tf_static"])
-    while reader.has_next():
-        topic, data, _ = reader.read_next()
-        for transform in deserialize_message(data, TFMessage).transforms:
-            if topic == "/tf_static":
-                buffer.set_transform_static(transform, "bag")
-                static[(transform.header.frame_id, transform.child_frame_id)] = transform
-            else:
-                buffer.set_transform(transform, "bag")
-    return buffer, TFMessage(transforms=list(static.values()))
+    dynamic = []
+    has_ego_pose = False
+    for uri in bags:
+        reader = open_reader(uri, ["/tf", "/tf_static"])
+        while reader.has_next():
+            topic, data, bag_timestamp = reader.read_next()
+            msg = deserialize_message(data, TFMessage)
+            for transform in msg.transforms:
+                if topic == "/tf_static":
+                    buffer.set_transform_static(transform, "bag")
+                    static[(transform.header.frame_id, transform.child_frame_id)] = transform
+                else:
+                    buffer.set_transform(transform, "bag")
+                    has_ego_pose |= (
+                        transform.header.frame_id == args.world_frame
+                        and transform.child_frame_id == args.base_frame
+                    )
+            if topic == "/tf":
+                dynamic.append((bag_timestamp, msg))
+
+    if not has_ego_pose:
+        logger.info(f"No {args.world_frame} to {args.base_frame} TF, using {args.odometry_topic}.")
+        reader = open_reader(args.input, [args.odometry_topic])
+        while reader.has_next():
+            _, data, bag_timestamp = reader.read_next()
+            transform = odometry_to_transform(
+                deserialize_message(data, Odometry), args.world_frame, args.base_frame
+            )
+            buffer.set_transform(transform, "odometry")
+            dynamic.append((bag_timestamp, TFMessage(transforms=[transform])))
+
+    dynamic.sort(key=lambda item: item[0])
+    return TfData(buffer, TFMessage(transforms=list(static.values())), dynamic)
 
 
-def run_inference(args, runner: OfflineRunner, buffer, static_tf: TFMessage) -> List[Result]:
-    runner.tf_static_pub.publish(static_tf)
+# Inference -----------------------------------------------------------------------------------
+
+
+def run_inference(args, runner: OfflineRunner, cloud_bag: str, tf: TfData) -> List[Result]:
+    runner.tf_static_pub.publish(tf.static)
     lookahead = int(args.tf_lookahead * 1e9)
     results: List[Result] = []
-    pending = []  # (bag timestamp, serialized cloud), sent once the TF after them is out
     counts = {"frames": 0, "no_tf": 0, "no_output": 0}
     first_frame = True
+    tf_index = 0
 
-    def send(bag_timestamp: int, data: bytes) -> None:
-        nonlocal first_frame
+    reader = open_reader(cloud_bag, [args.pointcloud_topic])
+    while reader.has_next():
+        _, data, bag_timestamp = reader.read_next()
+        # The TF up to a little after the cloud lets the node interpolate its pose
+        while tf_index < len(tf.dynamic) and tf.dynamic[tf_index][0] <= bag_timestamp + lookahead:
+            runner.tf_pub.publish(tf.dynamic[tf_index][1])
+            tf_index += 1
+
         cloud = deserialize_message(data, PointCloud2)
         stamp = to_nanoseconds(cloud.header.stamp)
         counts["frames"] += 1
         try:
-            transform = buffer.lookup_transform(
+            transform = tf.buffer.lookup_transform(
                 args.world_frame, cloud.header.frame_id, Time(nanoseconds=stamp)
             )
         except tf2_ros.TransformException as exception:
             counts["no_tf"] += 1
             runner.get_logger().warn(f"Skipping a frame without TF: {exception}")
-            return
+            continue
         start = time.monotonic()
         runner.cloud_pub.publish(cloud)
         timeout = args.first_frame_timeout if first_frame else args.frame_timeout
@@ -301,7 +460,7 @@ def run_inference(args, runner: OfflineRunner, buffer, static_tf: TFMessage) -> 
         if msg is None:
             counts["no_output"] += 1
             runner.get_logger().warn(f"No output for the frame at {stamp} ns.")
-            return
+            continue
         first_frame = False
         to_world_frame(msg, RigidTransform.from_msg(transform.transform), args.world_frame)
         delay = args.output_delay if args.output_delay is not None else latency
@@ -309,24 +468,19 @@ def run_inference(args, runner: OfflineRunner, buffer, static_tf: TFMessage) -> 
         if counts["frames"] % 100 == 0:
             runner.get_logger().info(f"{counts['frames']} frames processed")
 
-    reader = open_reader(args.input, ["/tf", args.pointcloud_topic])
-    while reader.has_next():
-        topic, data, bag_timestamp = reader.read_next()
-        while pending and pending[0][0] + lookahead <= bag_timestamp:
-            send(*pending.pop(0))
-        if topic == args.pointcloud_topic:
-            pending.append((bag_timestamp, data))
-        else:
-            runner.tf_pub.publish(deserialize_message(data, TFMessage))
-    for item in pending:
-        send(*item)
-
     runner.get_logger().info(
         f"{counts['frames']} frames, {len(results)} outputs, "
         f"{counts['no_tf']} without TF, {counts['no_output']} without output"
     )
     results.sort(key=lambda result: result.timestamp)
     return results
+
+
+# Output --------------------------------------------------------------------------------------
+
+
+def is_lidar_type(type_name: str) -> bool:
+    return type_name == "sensor_msgs/msg/PointCloud2" or type_name.startswith("nebula_msgs/")
 
 
 def write_bag(args, results: List[Result]) -> None:
@@ -338,7 +492,7 @@ def write_bag(args, results: List[Result]) -> None:
     )
     skipped = set()
     for metadata in reader.get_all_topics_and_types():
-        if args.drop_pointclouds and metadata.type == "sensor_msgs/msg/PointCloud2":
+        if args.drop_lidar and is_lidar_type(metadata.type):
             skipped.add(metadata.name)
         elif metadata.name == OBJECTS_TOPIC:
             writer.create_topic(renamed_topic(metadata, args.original_objects_topic))
@@ -369,9 +523,30 @@ def parse_args(argv):
     parser.add_argument("--model-path", required=True, help="Directory of the ML package")
     parser.add_argument("--model-param-path", help="Overrides sparsedrive.param.yaml")
     parser.add_argument(
+        "--run-sensing",
+        action="store_true",
+        help="Decode the lidar packets of the input bag with the sensing stack first",
+    )
+    parser.add_argument(
+        "--cloud-bag",
+        help="Bag of the point clouds: written with --run-sensing and kept, read otherwise."
+        " The input bag if unset",
+    )
+    parser.add_argument("--vehicle-model", default="j6_gen2", help="With --run-sensing")
+    parser.add_argument("--sensor-model", default="aip_x2_gen2", help="With --run-sensing")
+    parser.add_argument(
+        "--sensing-rate", type=float, default=0.5, help="Play rate of the input with --run-sensing"
+    )
+    parser.add_argument("--map-path", help=argparse.SUPPRESS)
+    parser.add_argument(
         "--pointcloud-topic", default="/sensing/lidar/concatenated/pointcloud", help="Input cloud"
     )
     parser.add_argument("--world-frame", default="map", help="Frame of the written objects")
+    parser.add_argument(
+        "--odometry-topic",
+        default="/localization/kinematic_state",
+        help="Ego pose when no TF of the bags holds it",
+    )
     parser.add_argument("--use-online-map", action="store_true", help="Run the online map head")
     parser.add_argument(
         "--output-delay",
@@ -385,43 +560,61 @@ def parse_args(argv):
         help="Topic the objects of the input bag are kept under",
     )
     parser.add_argument(
-        "--drop-pointclouds", action="store_true", help="Leave the point clouds out of the output"
+        "--drop-lidar",
+        action="store_true",
+        help="Leave the lidar packets and point clouds out of the output",
     )
+    parser.add_argument("--base-frame", default="base_link", help=argparse.SUPPRESS)
     parser.add_argument("--tf-lookahead", type=float, default=0.2, help=argparse.SUPPRESS)
     parser.add_argument("--frame-timeout", type=float, default=10.0, help=argparse.SUPPRESS)
     parser.add_argument("--first-frame-timeout", type=float, default=120.0, help=argparse.SUPPRESS)
     parser.add_argument("--startup-timeout", type=float, default=3600.0, help=argparse.SUPPRESS)
+    parser.add_argument("--sensing-settle-time", type=float, default=5.0, help=argparse.SUPPRESS)
     parser.add_argument("--launch-file", help=argparse.SUPPRESS)
     return parser.parse_args(argv)
 
 
 def main(argv=None) -> int:
     args = parse_args(argv)
-    if Path(args.output).exists():
-        print(f"{args.output} exists already.", file=sys.stderr)
-        return 1
+    for path in (args.output, args.cloud_bag if args.run_sensing else None):
+        if path and Path(path).exists():
+            print(f"{path} exists already.", file=sys.stderr)
+            return 1
     if args.launch_file is None:
         from ament_index_python.packages import get_package_share_directory
 
         share = get_package_share_directory("autoware_sparsedrive")
         args.launch_file = os.path.join(share, "launch", "sparsedrive.launch.xml")
 
-    buffer, static_tf = load_tf(args.input)
+    scratch = None
+    cloud_bag = args.cloud_bag or args.input
+    if args.run_sensing and not args.cloud_bag:
+        scratch = tempfile.mkdtemp(prefix="sparsedrive_offline_")
+        cloud_bag = os.path.join(scratch, "clouds")
+
     rclpy.init()
     runner = OfflineRunner()
     executor = SingleThreadedExecutor()
     executor.add_node(runner)
     spinner = threading.Thread(target=executor.spin, daemon=True)
     spinner.start()
-    process = launch_node(args)
     try:
-        wait_for_node(runner, process, args.startup_timeout)
-        results = run_inference(args, runner, buffer, static_tf)
+        if args.run_sensing:
+            run_sensing(args, runner, cloud_bag)
+        bags = [args.input] if cloud_bag == args.input else [args.input, cloud_bag]
+        tf = load_tf(args, bags, runner.get_logger())
+        process = launch_node(args)
+        try:
+            wait_for_node(runner, process, args.startup_timeout)
+            results = run_inference(args, runner, cloud_bag, tf)
+        finally:
+            stop_process(process)
     finally:
-        stop_node(process)
         executor.shutdown()
         runner.destroy_node()
         rclpy.try_shutdown()
+        if scratch:
+            shutil.rmtree(scratch, ignore_errors=True)
     if not results:
         print("SparseDrive gave no output, no bag was written.", file=sys.stderr)
         return 1

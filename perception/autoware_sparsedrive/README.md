@@ -173,14 +173,26 @@ ros2 launch autoware_sparsedrive sparsedrive.launch.xml build_only:=true model_p
 
 ### Offline predictions for perception_reproducer
 
-perception_reproducer replays no point clouds, so SparseDrive cannot run inside it. `generate_reproducer_bag.py` runs the node over the point clouds of a rosbag instead and writes a bag that perception_reproducer replays without the `tracked_object` option:
+perception_reproducer replays no point clouds, so SparseDrive cannot run inside it. `generate_reproducer_bag.py` runs the node over the point clouds of a rosbag instead and writes a bag that perception_reproducer replays without the `tracked_object` option.
+
+For a bag of lidar packets, `--run-sensing` first plays it into the sensing stack of `logging_simulator.launch.xml` (`autoware_launch`) and records the concatenated point clouds:
 
 ```bash
-ros2 run autoware_sparsedrive generate_reproducer_bag.py <input bag> <output bag> --model-path <ML package directory> [--drop-pointclouds]
+ros2 run autoware_sparsedrive generate_reproducer_bag.py <input bag> <output bag> \
+  --model-path <ML package directory> --run-sensing --cloud-bag <cloud bag> [--drop-lidar]
 ```
 
+Once a cloud bag exists, leave out `--run-sensing` to run only SparseDrive over it again:
+
+```bash
+ros2 run autoware_sparsedrive generate_reproducer_bag.py <input bag> <output bag> \
+  --model-path <ML package directory> --cloud-bag <cloud bag>
+```
+
+- `--vehicle-model` and `--sensor-model` (`j6_gen2` and `aip_x2_gen2` by default) pick the sensing stack. It plays the bag at `--sensing-rate` (0.5 by default).
 - The script sends one cloud at a time and waits for its output, so no frame drops whatever the inference time.
-- The predicted objects move from the frame of the cloud into `map` with the TF of the bag, and become `/perception/object_recognition/objects`. The objects of the input bag stay under `/perception/object_recognition/objects/original`.
+- The predicted objects move from the frame of the cloud into `map` with the TF of the bags. Without a `map` to `base_link` TF, the ego pose comes from `/localization/kinematic_state`.
+- The objects become `/perception/object_recognition/objects`. The objects of the input bag stay under `/perception/object_recognition/objects/original`. `--drop-lidar` leaves the lidar packets and point clouds out.
 - Each output is written after its cloud by the measured inference time, or by `--output-delay` seconds.
 - The predictions follow the recorded ego, not the simulated one.
 
