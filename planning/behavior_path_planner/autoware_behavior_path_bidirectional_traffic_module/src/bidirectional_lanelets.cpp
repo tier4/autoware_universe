@@ -37,10 +37,12 @@
 #include <lanelet2_core/primitives/Lanelet.h>
 
 #include <algorithm>
+#include <functional>
 #include <list>
 #include <memory>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <unordered_set>
 #include <utility>
 #include <vector>
@@ -48,15 +50,16 @@
 namespace autoware::behavior_path_planner
 {
 
+bool is_turn_lanelet(const lanelet::ConstLanelet & lanelet)
+{
+  std::string_view turn_direction = lanelet.attributeOr("turn_direction", "none");
+  return turn_direction == "right" || turn_direction == "left";
+}
+
 bool is_bidirectional_lanelets_pair(
   const lanelet::ConstLanelet & lanelet_a, const lanelet::ConstLanelet & lanelet_b)
 {
-  std::string_view turn_direction_a = lanelet_a.attributeOr("turn_direction", "none");
-  if (turn_direction_a == "right" || turn_direction_a == "left") {
-    return false;
-  }
-  std::string_view turn_direction_b = lanelet_b.attributeOr("turn_direction", "none");
-  if (turn_direction_b == "right" || turn_direction_b == "left") {
+  if (is_turn_lanelet(lanelet_a) || is_turn_lanelet(lanelet_b)) {
     return false;
   }
   return (lanelet_a.leftBound().id() == lanelet_b.rightBound().id()) &&
@@ -66,13 +69,7 @@ bool is_bidirectional_lanelets_pair(
 void remove_lanelet_with_turn_direction(lanelet::ConstLanelets * lanelets)
 {
   lanelets->erase(
-    std::remove_if(
-      lanelets->begin(), lanelets->end(),
-      [](const lanelet::ConstLanelet & lanelet) {
-        std::string_view turn_direction = lanelet.attributeOr("turn_direction", "none");
-        return turn_direction == "right" || turn_direction == "left";
-      }),
-    lanelets->end());
+    std::remove_if(lanelets->begin(), lanelets->end(), is_turn_lanelet), lanelets->end());
 }
 
 void search_connected_bidirectional_lanelet_in_one_direction(
@@ -154,27 +151,65 @@ ConnectedBidirectionalLanelets::search_bidirectional_lanes_on_map(
 {
   std::vector<ConnectedBidirectionalLanelets::SharedConstPtr> bidirectional_lanelets;
 
+  // Keep the iteration order of the lanelet layer so that the result is the same as checking every
+  // pair (a, b) where b comes after a in the layer.
+  const lanelet::ConstLanelets lanelets(map.laneletLayer.begin(), map.laneletLayer.end());
+
+  // Index non-turn lanelets by (left bound id, right bound id). The opposite lanelet of a
+  // bidirectional pair has the same bounds swapped, so it can be found by a single lookup instead
+  // of comparing all pairs, which takes seconds on a large map.
+  struct BoundIdsHash
+  {
+    size_t operator()(const std::pair<lanelet::Id, lanelet::Id> & ids) const
+    {
+      const size_t h1 = std::hash<lanelet::Id>{}(ids.first);
+      const size_t h2 = std::hash<lanelet::Id>{}(ids.second);
+      return h1 ^ (h2 + 0x9e3779b97f4a7c15ULL + (h1 << 6) + (h1 >> 2));
+    }
+  };
+  std::unordered_map<std::pair<lanelet::Id, lanelet::Id>, std::vector<size_t>, BoundIdsHash>
+    lanelet_indices_by_bound_ids;
+  for (size_t i = 0; i < lanelets.size(); ++i) {
+    if (is_turn_lanelet(lanelets[i])) {
+      continue;
+    }
+    lanelet_indices_by_bound_ids[{lanelets[i].leftBound().id(), lanelets[i].rightBound().id()}]
+      .emplace_back(i);
+  }
+
   std::unordered_set<lanelet::ConstLanelet> searched_lanelets;
 
-  for (auto lanelet_itr_a = map.laneletLayer.begin(); lanelet_itr_a != map.laneletLayer.end();
-       ++lanelet_itr_a) {
-    for (auto lanelet_itr_b = std::next(lanelet_itr_a); lanelet_itr_b != map.laneletLayer.end();
-         ++lanelet_itr_b) {
-      if (
-        is_bidirectional_lanelets_pair(*lanelet_itr_a, *lanelet_itr_b) &&
-        searched_lanelets.find(*lanelet_itr_a) == searched_lanelets.end() &&
-        searched_lanelets.find(*lanelet_itr_b) == searched_lanelets.end()) {
-        auto [bidirectional_lanelets_a, bidirectional_lanelets_b] = make_bidirectional_lane_pair(
-          {*lanelet_itr_a, *lanelet_itr_b}, get_next_lanelets, get_prev_lanelets);
-        searched_lanelets.insert(
-          bidirectional_lanelets_a->get_lanelets().begin(),
-          bidirectional_lanelets_a->get_lanelets().end());
-        searched_lanelets.insert(
-          bidirectional_lanelets_b->get_lanelets().begin(),
-          bidirectional_lanelets_b->get_lanelets().end());
-        bidirectional_lanelets.emplace_back(bidirectional_lanelets_a);
-        bidirectional_lanelets.emplace_back(bidirectional_lanelets_b);
+  for (size_t index_a = 0; index_a < lanelets.size(); ++index_a) {
+    const auto & lanelet_a = lanelets[index_a];
+    if (is_turn_lanelet(lanelet_a)) {
+      continue;
+    }
+    const auto opposite_itr =
+      lanelet_indices_by_bound_ids.find({lanelet_a.rightBound().id(), lanelet_a.leftBound().id()});
+    if (opposite_itr == lanelet_indices_by_bound_ids.end()) {
+      continue;
+    }
+    // indices are stored in ascending order
+    for (const auto index_b : opposite_itr->second) {
+      if (index_b <= index_a) {
+        continue;
       }
+      const auto & lanelet_b = lanelets[index_b];
+      if (
+        searched_lanelets.find(lanelet_a) != searched_lanelets.end() ||
+        searched_lanelets.find(lanelet_b) != searched_lanelets.end()) {
+        continue;
+      }
+      auto [bidirectional_lanelets_a, bidirectional_lanelets_b] =
+        make_bidirectional_lane_pair({lanelet_a, lanelet_b}, get_next_lanelets, get_prev_lanelets);
+      searched_lanelets.insert(
+        bidirectional_lanelets_a->get_lanelets().begin(),
+        bidirectional_lanelets_a->get_lanelets().end());
+      searched_lanelets.insert(
+        bidirectional_lanelets_b->get_lanelets().begin(),
+        bidirectional_lanelets_b->get_lanelets().end());
+      bidirectional_lanelets.emplace_back(bidirectional_lanelets_a);
+      bidirectional_lanelets.emplace_back(bidirectional_lanelets_b);
     }
   }
   return bidirectional_lanelets;
