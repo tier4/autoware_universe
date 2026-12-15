@@ -171,9 +171,23 @@ The node builds the TensorRT engines of the enabled components and shuts down:
 ros2 launch autoware_sparsedrive sparsedrive.launch.xml build_only:=true model_path:=<ML package directory>
 ```
 
+### Offline predictions for perception_reproducer
+
+perception_reproducer replays no point clouds, so SparseDrive cannot run inside it. `generate_reproducer_bag.py` runs the node over the point clouds of a rosbag instead and writes a bag that perception_reproducer replays without the `tracked_object` option:
+
+```bash
+ros2 run autoware_sparsedrive generate_reproducer_bag.py <input bag> <output bag> --model-path <ML package directory> [--drop-pointclouds]
+```
+
+- The script sends one cloud at a time and waits for its output, so no frame drops whatever the inference time.
+- The predicted objects move from the frame of the cloud into `map` with the TF of the bag, and become `/perception/object_recognition/objects`. The objects of the input bag stay under `/perception/object_recognition/objects/original`.
+- Each output is written after its cloud by the measured inference time, or by `--output-delay` seconds.
+- The predictions follow the recorded ego, not the simulated one.
+
 ## Assumptions / Known limits
 
 - No camera model exists yet, so only lidar models run.
+- The objects are published in the frame of the input cloud, not in `map`.
 
 ## References/External links
 

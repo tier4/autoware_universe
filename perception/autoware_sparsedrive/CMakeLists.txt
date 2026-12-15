@@ -7,6 +7,9 @@ find_package(Eigen3 REQUIRED)
 
 add_compile_options(-Wno-deprecated-declarations)
 
+# Writes a bag of SparseDrive predictions for perception_reproducer
+install(PROGRAMS scripts/generate_reproducer_bag.py DESTINATION lib/${PROJECT_NAME})
+
 option(CUDA_VERBOSE "Verbose output of CUDA modules" OFF)
 
 # set flags for CUDA availability
