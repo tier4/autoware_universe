@@ -71,16 +71,18 @@ inline constexpr double TRAINED_EGO_SHAPE_TOLERANCE_M = 0.01;
  * fed silently.
  */
 inline std::string trained_ego_shape_mismatch(
-  const std::vector<double> &trained, double wheel_base, double length, double width) {
+  const std::vector<double> & trained, double wheel_base, double length, double width)
+{
   if (trained.empty() || trained.size() % 3 != 0) {
     return "training_ego_shapes must hold [wheel_base, length, width] per vehicle, got " +
            std::to_string(trained.size()) + " values";
   }
   std::string known;
   for (std::size_t i = 0; i < trained.size(); i += 3) {
-    if (std::abs(trained[i] - wheel_base) <= TRAINED_EGO_SHAPE_TOLERANCE_M &&
-        std::abs(trained[i + 1] - length) <= TRAINED_EGO_SHAPE_TOLERANCE_M &&
-        std::abs(trained[i + 2] - width) <= TRAINED_EGO_SHAPE_TOLERANCE_M) {
+    if (
+      std::abs(trained[i] - wheel_base) <= TRAINED_EGO_SHAPE_TOLERANCE_M &&
+      std::abs(trained[i + 1] - length) <= TRAINED_EGO_SHAPE_TOLERANCE_M &&
+      std::abs(trained[i + 2] - width) <= TRAINED_EGO_SHAPE_TOLERANCE_M) {
       return "";
     }
     known += (known.empty() ? "(" : ", (") + std::to_string(trained[i]) + ", " +

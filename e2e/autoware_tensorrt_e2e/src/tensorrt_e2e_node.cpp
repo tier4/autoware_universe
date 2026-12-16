@@ -323,7 +323,8 @@ void TensorrtE2eNode::set_up_params()
   recorded_ego_dynamics_ =
       declare_parameter<bool>("recorded_ego_dynamics", false);
   derived_contract_ = declare_parameter<std::string>("derived_contract", "");
-  // [wheel_base, length, width] per vehicle the weights trained on (the package's; empty: unchecked).
+  // [wheel_base, length, width] per vehicle the weights trained on (the package's; empty:
+  // unchecked).
   training_ego_shapes_ =
     declare_parameter<std::vector<double>>("training_ego_shapes", std::vector<double>{});
   // Defaulted to the convention every package before it had: a planning-time graph under
@@ -410,10 +411,10 @@ void TensorrtE2eNode::create_providers()
       } else {
         // The training data carries vehicle_info's dimensions, as this vehicle's are: check that
         // this vehicle_info is one the model trained on, as the package states them.
-        const double length =
-          vehicle_info_.front_overhang_m + vehicle_info_.wheel_base_m + vehicle_info_.rear_overhang_m;
-        const double width =
-          vehicle_info_.left_overhang_m + vehicle_info_.wheel_tread_m + vehicle_info_.right_overhang_m;
+        const double length = vehicle_info_.front_overhang_m + vehicle_info_.wheel_base_m +
+                              vehicle_info_.rear_overhang_m;
+        const double width = vehicle_info_.left_overhang_m + vehicle_info_.wheel_tread_m +
+                             vehicle_info_.right_overhang_m;
         if (training_ego_shapes_.empty()) {
           RCLCPP_WARN(
             get_logger(),

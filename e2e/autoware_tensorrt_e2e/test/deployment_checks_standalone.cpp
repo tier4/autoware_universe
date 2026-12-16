@@ -49,7 +49,8 @@ int main(int argc, char **argv) {
   // jpntaxi_description states it passes; the same taxi from a file pinning 0.105 m overhangs
   // (1.695 m wide) or the derived table's 4.34 m does not; a malformed list is refused too.
   const std::vector<double> trained{2.75, 4.40, 1.84, 4.7601, 7.2369, 2.4274};
-  check(trained_ego_shape_mismatch(trained, 2.75, 0.8 + 2.75 + 0.85, 0.1775 + 1.485 + 0.1775).empty());
+  check(
+    trained_ego_shape_mismatch(trained, 2.75, 0.8 + 2.75 + 0.85, 0.1775 + 1.485 + 0.1775).empty());
   check(trained_ego_shape_mismatch(trained, 4.76012, 7.2369, 2.42741).empty());
   check(!trained_ego_shape_mismatch(trained, 2.75, 4.40, 0.105 + 1.485 + 0.105).empty());
   check(!trained_ego_shape_mismatch(trained, 2.75, 4.34, 1.84).empty());
