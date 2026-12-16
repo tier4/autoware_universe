@@ -272,6 +272,7 @@ private:
   bool recorded_ego_dynamics_{false};
   //! The derived-data convention the model trained on (`derived_contract`).
   std::string derived_contract_;
+  std::vector<double> training_ego_shapes_;
   //! When the model plans from (`planning_time`); checked against the graph at start-up.
   PlanningTime planning_time_{PlanningTime::kCloudStamp};
   rclcpp::TimerBase::SharedPtr status_timer_;
