@@ -331,6 +331,8 @@ private:
   // goal searcher
   std::optional<GoalSearcher> goal_searcher_{};
   GoalCandidates goal_candidates_{};
+  // Pose the current goal_candidates_ were generated for. A new route goal rebuilds them.
+  geometry_msgs::msg::Pose goal_candidate_basis_{};
 
   bool use_bus_stop_area_{false};
 

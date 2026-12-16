@@ -33,6 +33,7 @@
 #include <autoware_lanelet2_extension/utility/query.hpp>
 #include <autoware_lanelet2_extension/utility/utilities.hpp>
 #include <autoware_utils/math/normalization.hpp>
+#include <tf2/utils.h>
 #include <autoware_utils/system/stop_watch.hpp>
 #include <magic_enum.hpp>
 #include <range/v3/view/drop.hpp>
@@ -730,6 +731,25 @@ void GoalPlannerModule::updateData()
   }
   const auto & goal_searcher = goal_searcher_.value();
 
+  // Rebuild when goal_selector (or any sender) publishes a different fixed goal.
+  // Shoulder goals keep pull-over enabled, but a route with allow_modification false
+  // must stop at the published pose instead of a searched one.
+  const auto original_goal = planner_data_->route_handler->getOriginalGoalPose();
+  const bool same_goal =
+    !goal_candidates_.empty() &&
+    autoware_utils::calc_distance2d(goal_candidate_basis_, original_goal) < 0.05 &&
+    std::abs(autoware_utils::normalize_radian(
+      tf2::getYaw(goal_candidate_basis_.orientation) - tf2::getYaw(original_goal.orientation))) <
+      0.05;
+  if (!same_goal) {
+    goal_candidates_.clear();
+    goal_candidate_basis_ = original_goal;
+    context_data_ = std::nullopt;
+    trigger_thread_on_approach_ = false;
+    decided_time_ = std::nullopt;
+    path_decision_controller_.reset();
+  }
+
   if (goal_candidates_.empty()) {
     const auto pull_over_lanes = goal_planner_utils::getPullOverLanes(
       *(planner_data_->route_handler), left_side_parking_, parameters_.backward_goal_search_length,
@@ -872,6 +892,10 @@ void GoalPlannerModule::processOnExit()
   debug_marker_.markers.clear();
   info_marker_.markers.clear();
   context_data_ = std::nullopt;
+  goal_candidates_.clear();
+  path_decision_controller_.reset();
+  decided_time_ = std::nullopt;
+  trigger_thread_on_approach_ = false;
 }
 
 bool GoalPlannerModule::isExecutionRequested() const
@@ -1035,13 +1059,12 @@ GoalCandidates GoalPlannerModule::generateGoalCandidates(
 
   // calculate goal candidates
   const auto & route_handler = planner_data_->route_handler;
-  if (utils::isAllowedGoalModification(route_handler)) {
+  // Shoulder goals make isAllowedGoalModification() true even when the route says
+  // allow_modification is false. Honor the route flag and keep the published pose.
+  if (route_handler->isAllowedGoalModification()) {
     return goal_searcher.search(planner_data_, use_bus_stop_area);
   }
 
-  // NOTE:
-  // currently since pull over is performed only when isAllowedGoalModification is true,
-  // never be in the following process.
   GoalCandidate goal_candidate{};
   goal_candidate.goal_pose = route_handler->getOriginalGoalPose();
   goal_candidate.distance_from_original_goal = 0.0;
@@ -1055,7 +1078,12 @@ BehaviorModuleOutput GoalPlannerModule::plan()
 {
   autoware_utils::ScopedTimeTrack st(__func__, *time_keeper_);
 
-  if (utils::isAllowedGoalModification(planner_data_->route_handler)) {
+  // A shoulder goal makes isAllowedGoalModification() true, and pull-over then
+  // stops with "no path candidate" when it cannot enter this shoulder. A route
+  // that fixed the pose is connected to that pose instead.
+  if (
+    planner_data_->route_handler->isAllowedGoalModification() &&
+    utils::isAllowedGoalModification(planner_data_->route_handler)) {
     if (!context_data_) {
       RCLCPP_WARN_THROTTLE(
         getLogger(), *clock_, 5000, " [pull_over] plan() is called without valid context_data");
@@ -1797,7 +1825,9 @@ BehaviorModuleOutput GoalPlannerModule::planWaitingApproval()
 {
   autoware_utils::ScopedTimeTrack st(__func__, *time_keeper_);
 
-  if (utils::isAllowedGoalModification(planner_data_->route_handler)) {
+  if (
+    planner_data_->route_handler->isAllowedGoalModification() &&
+    utils::isAllowedGoalModification(planner_data_->route_handler)) {
     if (!context_data_) {
       RCLCPP_WARN_THROTTLE(
         getLogger(), *clock_, 5000,

@@ -87,7 +87,7 @@
         min_drivable_width: 0.2                          # [m] The vehicle width and this parameter is guaranteed to keep for collision free constraint.
 
         weight:
-          lat_error_weight: 0.0     # weight for lateral error
+          lat_error_weight: 1.0     # weight for lateral error
           yaw_error_weight: 10.0    # weight for yaw error
           steer_input_weight: 100.0 # weight for yaw error
 

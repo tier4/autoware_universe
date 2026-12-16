@@ -16,15 +16,154 @@
 
 #include "autoware/behavior_path_planner_common/utils/utils.hpp"
 
+#include <autoware/motion_utils/trajectory/trajectory.hpp>
 #include <autoware_lanelet2_extension/utility/query.hpp>
 #include <autoware_lanelet2_extension/utility/utilities.hpp>
 
+#include <geometry_msgs/msg/quaternion.hpp>
+
+#include <algorithm>
+#include <cmath>
 #include <memory>
+#include <vector>
 
 namespace autoware::behavior_path_planner
 {
 using Point2d = autoware_utils::Point2d;
+using autoware_internal_planning_msgs::msg::PathPointWithLaneId;
 using autoware_internal_planning_msgs::msg::PathWithLaneId;
+
+namespace
+{
+// 0 -> 1 with zero slope at both ends, so the lateral offset leaves and joins
+// the road centerline tangentially.
+double smoothstep01(const double x)
+{
+  const double t = std::clamp(x, 0.0, 1.0);
+  return t * t * (3.0 - 2.0 * t);
+}
+
+geometry_msgs::msg::Quaternion yawToQuaternion(const double yaw)
+{
+  geometry_msgs::msg::Quaternion q;
+  q.x = 0.0;
+  q.y = 0.0;
+  q.z = std::sin(yaw / 2.0);
+  q.w = std::cos(yaw / 2.0);
+  return q;
+}
+}  // namespace
+
+// set_goal() only joins a pose within 3 m of the centerline. The shoulder slots
+// sit about 3.6 m off it. Spread that lateral offset over the last part of the
+// approach, so the ego passes an earlier occupied slot on the lane centerline.
+PathWithLaneId connectPublishedGoal(
+  const PathWithLaneId & path, const Pose & goal, const int64_t goal_lane_id)
+{
+  constexpr double max_connection_distance = 15.0;  // [m] goal must be this close to the path
+  // Keep the ramp shorter than the gap between slots (about 13 m). A longer ramp
+  // reaches the previous slot, so a parked car there is treated as blocking the
+  // crosswalk and the ego stops. Staying on the lane center passes that car.
+  constexpr double transition_length = 12.0;        // [m] length of the lateral ramp
+  const auto & pts = path.points;
+  const size_t n = pts.size();
+  if (n < 2) {
+    return path;
+  }
+
+  std::vector<double> arc(n, 0.0);
+  for (size_t i = 1; i < n; ++i) {
+    arc[i] = arc[i - 1] + autoware_utils::calc_distance2d(pts[i - 1].point.pose, pts[i].point.pose);
+  }
+
+  // project the goal onto the path segment nearest to it
+  const size_t seg = autoware::motion_utils::findNearestSegmentIndex(pts, goal.position);
+  if (seg + 1 >= n) {
+    return path;
+  }
+  const auto & a = pts[seg].point.pose.position;
+  const auto & b = pts[seg + 1].point.pose.position;
+  const double dx = b.x - a.x;
+  const double dy = b.y - a.y;
+  const double len2 = dx * dx + dy * dy;
+  if (len2 < 1e-9) {
+    return path;
+  }
+  const double t = std::clamp(
+    ((goal.position.x - a.x) * dx + (goal.position.y - a.y) * dy) / len2, 0.0, 1.0);
+  const double proj_x = a.x + t * dx;
+  const double proj_y = a.y + t * dy;
+  const double proj_z = a.z + t * (b.z - a.z);
+  if (std::hypot(goal.position.x - proj_x, goal.position.y - proj_y) > max_connection_distance) {
+    return path;
+  }
+  const double s_goal = arc[seg] + t * (arc[seg + 1] - arc[seg]);
+
+  // signed lateral offset of the goal from the path (positive = left)
+  const double norm = std::sqrt(len2);
+  const double d_goal =
+    (goal.position.x - proj_x) * (-dy / norm) + (goal.position.y - proj_y) * (dx / norm);
+
+  const double s0 = std::max(0.0, s_goal - transition_length);
+  const double length = s_goal - s0;
+  if (length < 1e-3) {
+    return path;
+  }
+
+  // points up to the goal projection, each shifted by its share of the ramp
+  PathWithLaneId connected;
+  connected.header = path.header;
+  connected.left_bound = path.left_bound;
+  connected.right_bound = path.right_bound;
+  connected.points.reserve(seg + 2);
+  for (size_t i = 0; i <= seg; ++i) {
+    PathPointWithLaneId p = pts[i];
+    const double w = smoothstep01((arc[i] - s0) / length);
+    const size_t prev = i > 0 ? i - 1 : 0;
+    const size_t next = std::min(i + 1, n - 1);
+    const double tx = pts[next].point.pose.position.x - pts[prev].point.pose.position.x;
+    const double ty = pts[next].point.pose.position.y - pts[prev].point.pose.position.y;
+    const double tn = std::max(std::hypot(tx, ty), 1e-9);
+    p.point.pose.position.x += w * d_goal * (-ty / tn);
+    p.point.pose.position.y += w * d_goal * (tx / tn);
+    p.point.pose.position.z += w * (goal.position.z - proj_z);
+    connected.points.push_back(p);
+  }
+
+  // the goal itself, keeping the lane ids of the path point before it
+  PathPointWithLaneId goal_point = connected.points.back();
+  if (autoware_utils::calc_distance2d(goal_point.point.pose, goal) < 0.05) {
+    connected.points.pop_back();
+  }
+  goal_point.point.pose = goal;
+  goal_point.point.longitudinal_velocity_mps = 0.0f;
+  if (goal_lane_id > 0) {
+    const bool found = std::find(
+                         goal_point.lane_ids.begin(), goal_point.lane_ids.end(), goal_lane_id) !=
+                       goal_point.lane_ids.end();
+    if (!found) {
+      goal_point.lane_ids.push_back(goal_lane_id);
+    }
+  }
+  connected.points.push_back(goal_point);
+
+  // heading follows the shifted geometry inside the ramp; the path end uses the goal yaw
+  const size_t m = connected.points.size();
+  for (size_t i = 0; i + 1 < m; ++i) {
+    if (arc[std::min(i, seg)] <= s0) {
+      continue;
+    }
+    const size_t prev = i > 0 ? i - 1 : 0;
+    const size_t next = std::min(i + 1, m - 1);
+    const double tx = connected.points[next].point.pose.position.x -
+                      connected.points[prev].point.pose.position.x;
+    const double ty = connected.points[next].point.pose.position.y -
+                      connected.points[prev].point.pose.position.y;
+    connected.points[i].point.pose.orientation = yawToQuaternion(std::atan2(ty, tx));
+  }
+  connected.points.back().point.pose.orientation = goal.orientation;
+  return connected;
+}
 BehaviorModuleOutput DefaultFixedGoalPlanner::plan(
   const std::shared_ptr<const PlannerData> & planner_data) const
 {
@@ -76,6 +215,11 @@ PathWithLaneId DefaultFixedGoalPlanner::modifyPathForSmoothGoalConnection(
 {
   const auto goal = planner_data->route_handler->getGoalPose();
   const auto goal_lane_id = planner_data->route_handler->getGoalLaneId();
+
+  // goal_selector fixes the pose. Do not pull it back onto the road centerline.
+  if (!planner_data->route_handler->isAllowedGoalModification()) {
+    return connectPublishedGoal(path, goal, goal_lane_id);
+  }
 
   Pose refined_goal{};
   {

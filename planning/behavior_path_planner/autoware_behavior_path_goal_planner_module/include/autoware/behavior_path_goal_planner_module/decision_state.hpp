@@ -61,6 +61,8 @@ public:
 
   PathDecisionState get_current_state() const { return current_state_; }
 
+  void reset() { current_state_ = PathDecisionState{}; }
+
 private:
   rclcpp::Logger logger_;
 
