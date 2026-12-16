@@ -24,3 +24,4 @@
       map_update_distance: 50.0 # [m]
     postprocess:
       score_threshold: 0.2 # modes with a lower probability are not published
+      stationary_distance: 1.0 # [m] a mode that stays this close to the object keeps its heading

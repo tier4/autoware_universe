@@ -140,9 +140,15 @@
               "default": 0.0,
               "minimum": 0.0,
               "maximum": 1.0
+            },
+            "stationary_distance": {
+              "type": "number",
+              "description": "A mode whose waypoints all stay within this distance [m] of the object's current position keeps the object's heading at every pose, instead of facing the next waypoint. 0 disables it.",
+              "default": 1.0,
+              "minimum": 0.0
             }
           },
-          "required": ["score_threshold"],
+          "required": ["score_threshold", "stationary_distance"],
           "additionalProperties": false
         }
       },

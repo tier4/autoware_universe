@@ -30,6 +30,10 @@ namespace autoware::qcnet
 struct PostprocessParams
 {
   double score_threshold{0.0};  // modes with a lower probability are dropped
+  // A mode whose waypoints all stay within this distance [m] of the current position keeps the
+  // current heading at every pose (0 disables it): a stationary object's waypoints jitter by a few
+  // centimetres, and headings taken from that jitter point anywhere.
+  double stationary_distance{0.0};
 };
 
 /**

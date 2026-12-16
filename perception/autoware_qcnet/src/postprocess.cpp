@@ -50,11 +50,13 @@ PredictedObject from_tracked_object(const TrackedObject & input)
 }
 
 /// A path through `waypoints` (map frame) starting at the object's current position with the
-/// heading the prediction was made in (`yaw`); each pose faces the next waypoint, or keeps the
-/// previous heading when the object does not move.
+/// heading the prediction was made in (`yaw`). Each pose faces the next waypoint, or keeps the
+/// previous heading when the object does not move. A path that never leaves `stationary_distance`
+/// of the current position keeps `yaw` throughout.
 PredictedPath to_predicted_path(
   const double confidence, const std::vector<Eigen::Vector2d> & waypoints,
-  const TrackedObject & object, const double yaw, const double time_step)
+  const TrackedObject & object, const double yaw, const double time_step,
+  const double stationary_distance)
 {
   PredictedPath output;
   output.confidence = static_cast<float>(confidence);
@@ -63,6 +65,10 @@ PredictedPath to_predicted_path(
   output.path[0] = object.kinematics.pose_with_covariance.pose;
   output.path[0].orientation = autoware_utils_geometry::create_quaternion_from_yaw(yaw);
   const double z = output.path[0].position.z;
+  const Eigen::Vector2d start(output.path[0].position.x, output.path[0].position.y);
+  const bool stationary = std::all_of(waypoints.begin(), waypoints.end(), [&](const auto & w) {
+    return (w - start).norm() < stationary_distance;
+  });
   for (size_t i = 0; i < waypoints.size(); ++i) {
     auto & pose = output.path[i + 1];
     pose.position.x = waypoints[i].x();
@@ -70,7 +76,7 @@ PredictedPath to_predicted_path(
     pose.position.z = z;
     const auto & prev = output.path[i].position;
     constexpr double kMinStep = 1e-3;  // [m]
-    if (std::hypot(pose.position.x - prev.x, pose.position.y - prev.y) < kMinStep) {
+    if (stationary || std::hypot(pose.position.x - prev.x, pose.position.y - prev.y) < kMinStep) {
       pose.orientation = output.path[i].orientation;
     } else {
       const auto yaw = autoware_utils_geometry::calc_azimuth_angle(prev, pose.position);
@@ -130,8 +136,8 @@ std::vector<Postprocessor::PredictedPath> Postprocessor::to_predicted_paths(
       const double ly = output.trajectories[idx + 1];
       waypoints.emplace_back(c * lx - s * ly + meta.x, s * lx + c * ly + meta.y);
     }
-    paths.push_back(
-      to_predicted_path(probabilities[k], waypoints, object, meta.yaw, spec_.time_step));
+    paths.push_back(to_predicted_path(
+      probabilities[k], waypoints, object, meta.yaw, spec_.time_step, params_.stationary_distance));
   }
   return paths;
 }

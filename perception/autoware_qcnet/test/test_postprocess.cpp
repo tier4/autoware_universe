@@ -16,6 +16,7 @@
 #include "autoware/qcnet/postprocess.hpp"
 
 #include <autoware_utils_geometry/geometry.hpp>
+#include <autoware_utils_math/normalization.hpp>
 
 #include <gtest/gtest.h>
 
@@ -167,6 +168,47 @@ TEST(Postprocess, FirstPoseFacesThePredictionHeading)
       result.objects[0].kinematics.initial_pose_with_covariance.pose.orientation)
       .z,
     0.0, 1e-9);
+}
+
+TEST(Postprocess, StationaryModeKeepsTheHeading)
+{
+  // A parked object: mode 0 jitters by a few centimetres around its position, mode 1 drives off.
+  QCNetOutput out = output();
+  for (int f = 0; f < 60; ++f) {
+    out.trajectories[(0 * 60 + f) * 2] = (f % 2 == 0) ? 0.03F : -0.02F;
+    out.trajectories[(0 * 60 + f) * 2 + 1] = (f % 3 == 0) ? 0.04F : -0.01F;
+  }
+  const auto a = tracked(1, 10.0, 20.0, M_PI / 2, 0.0);
+  TrackedObjects objects;
+  objects.objects = {a};
+  const auto heading = [](const auto & pose) {
+    return autoware_utils_geometry::get_rpy(pose.orientation).z;
+  };
+
+  // Disabled (0): the jittering mode's poses face the jitter.
+  const auto loose = Postprocessor(ModelSpec{}, PostprocessParams{0.0, 0.0})
+                       .process(out, pre_result(a), objects)
+                       .objects[0]
+                       .kinematics.predicted_paths[1];
+  bool turned = false;
+  for (const auto & pose : loose.path) {
+    turned |= std::abs(autoware_utils_math::normalize_radian(heading(pose) - M_PI / 2)) > 0.5;
+  }
+  EXPECT_TRUE(turned);
+
+  // Enabled: every pose of the jittering mode keeps the object's heading...
+  const auto result = Postprocessor(ModelSpec{}, PostprocessParams{0.0, 1.0})
+                        .process(out, pre_result(a), objects)
+                        .objects[0]
+                        .kinematics.predicted_paths;
+  const auto & still = result[1];
+  ASSERT_EQ(still.path.size(), 61U);
+  for (const auto & pose : still.path) {
+    EXPECT_NEAR(heading(pose), M_PI / 2, 1e-6);
+  }
+  // ...while the mode that moves still faces its waypoints (local +y is map -x here).
+  const auto & moving = result[0];
+  EXPECT_NEAR(std::abs(heading(moving.path[30])), M_PI, 1e-6);
 }
 
 TEST(Conversion, YawAndAgentType)

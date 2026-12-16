@@ -80,6 +80,8 @@ QCNetNode::QCNetNode(const rclcpp::NodeOptions & options) : rclcpp::Node("qcnet"
   params.preprocess.max_num_agents = static_cast<size_t>(profile.agents.max);
   params.preprocess.max_num_points = static_cast<size_t>(profile.points.max);
   params.postprocess.score_threshold = declare_parameter<double>("postprocess.score_threshold");
+  params.postprocess.stationary_distance =
+    declare_parameter<double>("postprocess.stationary_distance");
 
   const auto workspace = 1ULL << static_cast<unsigned>(workspace_size);
   if (declare_parameter<bool>("model_params.streaming")) {
