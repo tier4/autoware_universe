@@ -225,7 +225,10 @@ relative to the ego's current position (the network is translation invariant; th
 | `scores`       | $T \times K$                     | Mode logits; a softmax gives the published confidences                                 |
 
 Each mode becomes a `PredictedPath` of $T_f + 1$ poses (the current pose first) spaced by `time_step`, in the map
-frame. Modes below `score_threshold` are dropped.
+frame. Modes below `score_threshold` are dropped. Each pose faces the next waypoint, except in a mode whose
+waypoints all stay within `stationary_distance` of the current position: there every pose keeps the current
+heading, since a stationary object's waypoints jitter by a few centimetres and the direction between them is
+noise.
 
 </details>
 
