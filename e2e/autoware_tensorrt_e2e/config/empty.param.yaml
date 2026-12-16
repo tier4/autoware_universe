@@ -1,0 +1,3 @@
+# Nothing: the placeholder param file of an unused optional slot (see e2e_planner_resworld_camera.launch.xml).
+/**:
+  ros__parameters: {}

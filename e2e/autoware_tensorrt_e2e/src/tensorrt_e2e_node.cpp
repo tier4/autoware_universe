@@ -323,6 +323,10 @@ void TensorrtE2eNode::set_up_params()
   recorded_ego_dynamics_ =
       declare_parameter<bool>("recorded_ego_dynamics", false);
   derived_contract_ = declare_parameter<std::string>("derived_contract", "");
+  // [wheel_base, length, width] per vehicle the weights trained on (the package's; empty:
+  // unchecked).
+  training_ego_shapes_ =
+    declare_parameter<std::vector<double>>("training_ego_shapes", std::vector<double>{});
   // Defaulted to the convention every package before it had: a planning-time graph under
   // the default is refused by the graph check in initialize_pipeline(), never run. Parsed
   // there too, so a misspelt value is reported on the diagnostic like any other refusal.
@@ -405,10 +409,26 @@ void TensorrtE2eNode::create_providers()
         training_ego_shape =
           ContextInputProvider::EgoShape{shape.wheel_base, shape.length, shape.width};
       } else {
-        // The training data carries vehicle_info's dimensions, as this vehicle's are.
+        // The training data carries vehicle_info's dimensions, as this vehicle's are: check that
+        // this vehicle_info is one the model trained on, as the package states them.
+        const double length = vehicle_info_.front_overhang_m + vehicle_info_.wheel_base_m +
+                              vehicle_info_.rear_overhang_m;
+        const double width = vehicle_info_.left_overhang_m + vehicle_info_.wheel_tread_m +
+                             vehicle_info_.right_overhang_m;
+        if (training_ego_shapes_.empty()) {
+          RCLCPP_WARN(
+            get_logger(),
+            "ego_shape: vehicle_info (%.3f, %.3f, %.3f) fed unchecked: the package states no "
+            "training_ego_shapes (re-export it to have the node check them)",
+            vehicle_info_.wheel_base_m, length, width);
+        } else if (const auto why = trained_ego_shape_mismatch(
+                     training_ego_shapes_, vehicle_info_.wheel_base_m, length, width);
+                   !why.empty()) {
+          throw std::runtime_error(why);
+        }
         RCLCPP_INFO(
-          get_logger(), "ego_shape: vehicle_info ('%s', %s)", shape.vehicle,
-          derived_contract_.c_str());
+          get_logger(), "ego_shape: vehicle_info ('%s', %s): (%.3f, %.3f, %.3f)", shape.vehicle,
+          derived_contract_.c_str(), vehicle_info_.wheel_base_m, length, width);
       }
     }
     auto context_provider = std::make_unique<ContextInputProvider>(
@@ -452,7 +472,20 @@ void TensorrtE2eNode::initialize_pipeline()
   engine_config.precision = params_.precision;
   engine_config.max_workspace_size =
     static_cast<size_t>(params_.trt_workspace_mib) * 1024ULL * 1024ULL;
+  // A camera package with the LiDAR detection head (bev_feature.detection_only) asks for this: its
+  // planning pass then outranks the extractor's kernels on the shared GPU. Off for everything else,
+  // LiDAR mode included.
+  engine_config.high_priority_stream = declare_parameter<bool>("high_priority_planning", false);
+  // TF32 tensor cores for the planner's float32 layers. Off by default (the planner ships float32,
+  // TF32 off); the camera configuration turns it on: on the node's own inputs the plan moves by 0.4
+  // mm at 2 s (median, 3 mm max) for 37 % less planner time, and training itself ran its matmuls in
+  // TF32.
+  engine_config.allow_tf32 = declare_parameter<bool>("planner_allow_tf32", false);
   engine_ = std::make_unique<InferenceEngine>(engine_config);
+  if (engine_config.high_priority_stream) {
+    RCLCPP_INFO(
+      get_logger(), "Planning stream at the device's highest priority (high_priority_planning)");
+  }
 
   {
     std::ostringstream manifest;

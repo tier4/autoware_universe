@@ -17,6 +17,7 @@
 
 #include "autoware/tensorrt_e2e/curvature_bias.hpp"
 #include "autoware/tensorrt_e2e/input_provider.hpp"
+#include "autoware/tensorrt_e2e/nav_map.hpp"
 #include "autoware/tensorrt_e2e/signal_history.hpp"
 #include "autoware/tensorrt_e2e/start_accel.hpp"
 
@@ -107,6 +108,14 @@ private:
   bool collect_map_tensors(const EgoFrame & ego, TensorMap & inputs, std::string & error);
   bool collect_route_tensors(const EgoFrame & ego, TensorMap & inputs, std::string & error);
   bool collect_turn_indicator_tensor(TensorMap & inputs, std::string & error);
+  /**
+   * @brief A model trained without the HD map (`training.hd_map_free` with a navigation map): the HD tensors
+   *        just built are replaced as training replaced them. The route, built from the HD route as usual, is
+   *        snapped onto the navigation map (`nav_map::sd_inputs`) at the cloud pose, where training's map is, then
+   *        moved into the planning frame with the roads near the ego; every other map input is zero
+   *        (`strip_hd_map`).
+   */
+  bool apply_nav_map(const EgoFrame & ego, TensorMap & inputs, std::string & error);
 
   rclcpp::Node & node_;
 
@@ -123,6 +132,8 @@ private:
   bool turn_indicators_enabled_{true};
   autoware::diffusion_planner::MapConversionOptions map_options_;
   bool use_time_interpolation_{true};
+  //! `context.nav_map.path`: the area's `.navmap` (OnePlanner export_nav_map.py); empty: the HD map as is.
+  std::optional<nav_map::NavMap> nav_map_;
 
   // Claims and engine-derived dimensions. A claim is active when its shape is non-empty.
   std::vector<int64_t> ego_current_state_shape_;

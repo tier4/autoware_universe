@@ -131,6 +131,11 @@ BevFeatureInputProvider::BevFeatureInputProvider(rclcpp::Node & node) : node_(no
     node_.declare_parameter<bool>("bev_feature.extractor.use_intensity", network_field());
 
   declare_detection_params();
+  detection_only_ = node_.declare_parameter<bool>("bev_feature.detection_only", false);
+  if (detection_only_ && !detection_requested_) {
+    throw std::runtime_error(
+      "bev_feature.detection_only needs bev_feature.detection.enabled: true");
+  }
 
   // Subscribe here, in the constructor, as autoware_bevfusion does -- not later from
   // claim_inputs(), which builds the TensorRT extractor first and so lands a full second
@@ -220,6 +225,38 @@ BevFeatureInputProvider::~BevFeatureInputProvider()
 std::vector<std::string> BevFeatureInputProvider::claim_inputs(
   const std::vector<TensorSpec> & engine_inputs)
 {
+  if (detection_only_) {
+    if (!stream_) {
+      CHECK_CUDA_ERROR(cudaStreamCreate(&stream_));
+      owns_stream_ = true;
+    }
+    try {
+      extractor_ = std::make_unique<TrtBevFeatureExtractor>(extractor_config_, stream_);
+    } catch (const std::exception & e) {
+      throw std::runtime_error(
+        "Failed to create the BEV feature extractor (bev_feature.extractor.onnx_path: '" +
+        extractor_config_.onnx_path + "'): " + e.what());
+    }
+    CHECK_CUDA_ERROR(cudaEventCreate(&extraction_start_));
+    CHECK_CUDA_ERROR(cudaEventCreate(&extraction_end_));
+    if (!extractor_->detection_enabled()) {
+      // Detection is all this provider is here for: a graph without the head is refused, not run
+      // silently.
+      throw std::runtime_error(
+        "bev_feature.detection_only: the extractor graph (" + extractor_config_.onnx_path +
+        ") has no detection head outputs");
+    }
+    detection_postprocessor_ = std::make_unique<DetectionPostprocessor>(detection_config_);
+    detected_objects_pub_ = node_.create_publisher<autoware_perception_msgs::msg::DetectedObjects>(
+      "~/output/detected_objects", rclcpp::QoS(1));
+    detection_time_pub_ = node_.create_publisher<autoware_internal_debug_msgs::msg::Float64Stamped>(
+      "~/debug/processing_time/detection_ms", 1);
+    RCLCPP_INFO_STREAM(
+      node_.get_logger(),
+      "BEV feature extractor in detection-only mode: " << detection_config_.class_names.size()
+                                                       << " classes, published per cloud");
+    return {};
+  }
   const TensorSpec * spec = find_spec(engine_inputs, history_tensor_name_);
   if (!spec) {
     throw std::runtime_error(
@@ -317,7 +354,7 @@ void BevFeatureInputProvider::subscribe()
         if (!extractor_) {
           return;
         }
-        if (!on_data_) {
+        if (!on_data_ && !detection_only_) {
           // Nothing paces the node: its pipeline never came up, it has latched why and
           // is reporting it. Running the extractor for a pass that will never happen
           // is ~10 ms of GPU per frame spent on nothing, inside the container the
@@ -370,6 +407,22 @@ void BevFeatureInputProvider::subscribe()
           last_extracted_stamp_ = pending_stamp_;
           history_ptr_ = nullptr;
         }
+        if (detection_only_) {
+          // No pass reads this cloud: its objects go out now. A failed extraction is latched above
+          // and rethrown into the planner's pass by collect().
+          if (pending_feature_ && extraction_error_.empty()) {
+            try {
+              publish_detections();
+            } catch (const std::exception & e) {
+              extraction_error_ = std::string("BEV detection failed: ") + e.what();
+            }
+          } else if (!pending_error_.empty()) {
+            RCLCPP_WARN_STREAM_THROTTLE(
+              node_.get_logger(), *node_.get_clock(), LOG_THROTTLE_INTERVAL_MS,
+              "bev_feature (detection only): " << pending_error_);
+          }
+          return;
+        }
         // Outside the lock: what this starts collects from this provider.
         if (on_data_) {
           on_data_();
@@ -384,6 +437,9 @@ bool BevFeatureInputProvider::collect(
     // Thrown here rather than where it happened: run_once() catches it, reports ERROR on
     // `inference_status` and stops the node planning, with the container still standing.
     throw std::runtime_error(extraction_error_);
+  }
+  if (detection_only_) {
+    return true;  // nothing to hand the planner; the objects were published from the callback
   }
 
   std::shared_ptr<const cuda_blackboard::CudaPointCloud2> cloud;
@@ -473,6 +529,9 @@ TENSORRT_E2E_REGISTER_INPUT_PROVIDER("bev_feature", [](rclcpp::Node & node, tf2_
 
 bool BevFeatureInputProvider::pace(std::function<void()> on_data)
 {
+  if (detection_only_) {
+    return false;  // the planner's own sensor paces it
+  }
   on_data_ = std::move(on_data);
   return true;
 }
@@ -483,9 +542,16 @@ void BevFeatureInputProvider::finish_tick()
   // proposals brought to the host, decoded and published -- once per LiDAR frame, in that
   // cloud's frame, as before; the planner never reads them, so nothing that consumes the
   // trajectory waits for them.
-  if (!detection_postprocessor_ || !pending_feature_ || pending_detections_published_) {
+  if (
+    detection_only_ || !detection_postprocessor_ || !pending_feature_ ||
+    pending_detections_published_) {
     return;
   }
+  publish_detections();
+}
+
+void BevFeatureInputProvider::publish_detections()
+{
   pending_detections_published_ = true;
   const auto started = std::chrono::steady_clock::now();
   std::string error;
