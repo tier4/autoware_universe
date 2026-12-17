@@ -218,10 +218,12 @@ bool footprint_intersects(const LinearRing2d & footprint, const LineString2d & l
     min_y = std::min(min_y, p.y());
     max_y = std::max(max_y, p.y());
   }
-  // A line that meets no edge of the ring is wholly inside or wholly outside it.
-  for (size_t i = 0; i + 1 < line.size(); ++i) {
+  // A line that meets no edge of the ring is wholly inside or wholly outside it. A line of one
+  // point is a segment of zero length.
+  const size_t segments = std::max<size_t>(line.size() - 1, 1);
+  for (size_t i = 0; i < segments; ++i) {
     const Point2d & a = line[i];
-    const Point2d & b = line[i + 1];
+    const Point2d & b = line[std::min(i + 1, line.size() - 1)];
     if (
       std::max(a.x(), b.x()) < min_x || std::min(a.x(), b.x()) > max_x ||
       std::max(a.y(), b.y()) < min_y || std::min(a.y(), b.y()) > max_y) {

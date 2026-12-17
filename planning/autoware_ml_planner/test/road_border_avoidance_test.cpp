@@ -359,6 +359,9 @@ TEST_F(RoadBorderAvoidanceTest, FootprintIntersectsCountsTouchingAndContainedSeg
     {"collinear past the front", segment(front + 0.5, left, front + 3.0, left), false},
     {"parallel just outside", segment(rear, left + 1e-6, front, left + 1e-6), false},
     {"far away", segment(20.0, 20.0, 30.0, 25.0), false},
+    {"one point inside", LineString2d{{1.0, 0.5}}, true},
+    {"one point on the left edge", LineString2d{{1.0, left}}, true},
+    {"one point outside", LineString2d{{1.0, left + 1e-6}}, false},
   };
   for (const auto & c : cases) {
     EXPECT_EQ(footprint_intersects(footprint, c.line), c.intersects) << c.name;
