@@ -16,18 +16,23 @@
 
 #include <autoware_utils/geometry/geometry.hpp>
 
+#include <boost/geometry.hpp>
+
 #include <gtest/gtest.h>
 
 #include <cmath>
+#include <random>
 #include <vector>
 
 namespace autoware::ml_planner::test
 {
+using autoware::ml_planner::postprocess::footprint_intersects;
 using autoware::ml_planner::postprocess::RoadBorder;
 using autoware::ml_planner::postprocess::RoadBorderAvoidance;
 using autoware::ml_planner::postprocess::RoadBorderAvoidanceParams;
 using autoware_planning_msgs::msg::Trajectory;
 using autoware_planning_msgs::msg::TrajectoryPoint;
+using autoware_utils_geometry::LinearRing2d;
 using autoware_utils_geometry::LineString2d;
 
 class RoadBorderAvoidanceTest : public ::testing::Test
@@ -281,6 +286,84 @@ TEST_F(RoadBorderAvoidanceTest, IgnoresOverpassPartOfBorderOnEgoLevel)
   const auto result = avoidance.adjust(raw, ego_pose_);
   EXPECT_EQ(result.num_shifted_points, 0U);
   EXPECT_EQ(result.num_unresolved_points, 0U);
+}
+
+// The inflated footprint placed at (x, y) with heading yaw, as adjust() places it.
+LinearRing2d placed_footprint(
+  const LinearRing2d & base, const double x, const double y, const double yaw)
+{
+  LinearRing2d placed;
+  for (const auto & p : base) {
+    placed.emplace_back(
+      std::cos(yaw) * p.x() - std::sin(yaw) * p.y() + x,
+      std::sin(yaw) * p.x() + std::cos(yaw) * p.y() + y);
+  }
+  return placed;
+}
+
+TEST_F(RoadBorderAvoidanceTest, FootprintIntersectsAgreesWithBoostOnRandomSegments)
+{
+  const LinearRing2d base = vehicle_info_.createFootprint(params_.footprint_margin_m);
+  std::mt19937 rng(7);
+  std::uniform_real_distribution<double> coordinate(-8.0, 8.0);
+  std::uniform_real_distribution<double> angle(-M_PI, M_PI);
+  std::uniform_real_distribution<double> length(0.05, 12.0);
+  size_t hits = 0;
+  for (int pose = 0; pose < 50; ++pose) {
+    const LinearRing2d footprint = placed_footprint(base, 1.0, -0.5, angle(rng));
+    for (int i = 0; i < 2000; ++i) {
+      const double x = coordinate(rng);
+      const double y = coordinate(rng);
+      const double heading = angle(rng);
+      const double l = length(rng);
+      LineString2d segment;
+      segment.emplace_back(x, y);
+      segment.emplace_back(x + l * std::cos(heading), y + l * std::sin(heading));
+      const bool expected = boost::geometry::intersects(footprint, segment);
+      ASSERT_EQ(footprint_intersects(footprint, segment), expected)
+        << "pose " << pose << " segment " << i;
+      hits += expected ? 1 : 0;
+    }
+  }
+  // Both outcomes occur often, so the agreement is not one-sided.
+  EXPECT_GT(hits, 10000U);
+  EXPECT_LT(hits, 90000U);
+}
+
+TEST_F(RoadBorderAvoidanceTest, FootprintIntersectsCountsTouchingAndContainedSegments)
+{
+  // Axis-aligned footprint, x in [-1.2, 3.95] and y in [-1.1, 1.1]; the touching cases take
+  // their coordinates from its vertices, so they touch exactly.
+  const LinearRing2d footprint = vehicle_info_.createFootprint(params_.footprint_margin_m);
+  const double front = footprint[0].x();
+  const double left = footprint[0].y();
+  const double rear = footprint[3].x();
+  const auto segment = [](const double x0, const double y0, const double x1, const double y1) {
+    LineString2d line;
+    line.emplace_back(x0, y0);
+    line.emplace_back(x1, y1);
+    return line;
+  };
+  struct Case
+  {
+    const char * name;
+    LineString2d line;
+    bool intersects;
+  };
+  const std::vector<Case> cases{
+    {"inside", segment(0.0, 0.0, 1.0, 0.5), true},
+    {"crossing", segment(-5.0, 0.0, 10.0, 0.0), true},
+    {"ends on the left edge", segment(1.0, left + 3.0, 1.0, left), true},
+    {"along the left edge", segment(0.0, left, 2.0, left), true},
+    {"touches the front left corner", segment(front, left, front + 2.0, left + 2.0), true},
+    {"collinear past the front", segment(front + 0.5, left, front + 3.0, left), false},
+    {"parallel just outside", segment(rear, left + 1e-6, front, left + 1e-6), false},
+    {"far away", segment(20.0, 20.0, 30.0, 25.0), false},
+  };
+  for (const auto & c : cases) {
+    EXPECT_EQ(footprint_intersects(footprint, c.line), c.intersects) << c.name;
+    EXPECT_EQ(boost::geometry::intersects(footprint, c.line), c.intersects) << c.name;
+  }
 }
 
 }  // namespace autoware::ml_planner::test
