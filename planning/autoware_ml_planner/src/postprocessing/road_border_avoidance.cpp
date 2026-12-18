@@ -30,6 +30,7 @@
 namespace autoware::ml_planner::postprocess
 {
 namespace bg = boost::geometry;
+using autoware_utils_geometry::Box2d;
 using autoware_utils_geometry::LinearRing2d;
 using autoware_utils_geometry::LineString2d;
 using autoware_utils_geometry::Point2d;
@@ -127,14 +128,52 @@ bool inside_ring(const Point2d & p, const LinearRing2d & ring)
   return inside;
 }
 
+/// footprint_intersects with the footprint's bounding box `box` given, so that a footprint tested
+/// against many lines computes it once.
+bool intersects_in_box(const LinearRing2d & footprint, const Box2d & box, const LineString2d & line)
+{
+  // A closed ring has at least three corners plus the repeated first one; a shorter ring has no
+  // area, and an empty line no point, so neither can share a point with the other.
+  if (footprint.size() < 4 || line.empty()) {
+    return false;
+  }
+  const double min_x = box.min_corner().x();
+  const double min_y = box.min_corner().y();
+  const double max_x = box.max_corner().x();
+  const double max_y = box.max_corner().y();
+  // A line that meets no edge of the ring is wholly inside or wholly outside it. A line of one
+  // point is a segment of zero length.
+  const size_t segments = std::max<size_t>(line.size() - 1, 1);
+  for (size_t i = 0; i < segments; ++i) {
+    const Point2d & a = line[i];
+    const Point2d & b = line[std::min(i + 1, line.size() - 1)];
+    if (
+      std::max(a.x(), b.x()) < min_x || std::min(a.x(), b.x()) > max_x ||
+      std::max(a.y(), b.y()) < min_y || std::min(a.y(), b.y()) > max_y) {
+      continue;
+    }
+    for (size_t j = 0; j + 1 < footprint.size(); ++j) {
+      if (segments_touch(a, b, footprint[j], footprint[j + 1])) {
+        return true;
+      }
+    }
+  }
+  const Point2d & first = line.front();
+  if (first.x() < min_x || first.x() > max_x || first.y() < min_y || first.y() > max_y) {
+    return false;
+  }
+  return inside_ring(first, footprint);
+}
+
 const RoadBorder * find_nearest_overlapping_border(
   const std::vector<const RoadBorder *> & borders, const LinearRing2d & footprint,
   const Point2d & position)
 {
   const RoadBorder * nearest_border = nullptr;
   double min_sq_dist = std::numeric_limits<double>::max();
+  const auto box = bg::return_envelope<Box2d>(footprint);
   for (const RoadBorder * border : borders) {
-    if (!footprint_intersects(footprint, border->line)) {
+    if (!intersects_in_box(footprint, box, border->line)) {
       continue;
     }
     const double sq_dist = bg::comparable_distance(position, border->line);
@@ -206,43 +245,7 @@ bool find_clear_offset(
 
 bool footprint_intersects(const LinearRing2d & footprint, const LineString2d & line)
 {
-  // A closed ring has at least three corners plus the repeated first one; a shorter ring has no
-  // area, and an empty line no point, so neither can share a point with the other.
-  if (footprint.size() < 4 || line.empty()) {
-    return false;
-  }
-  double min_x = footprint.front().x();
-  double max_x = min_x;
-  double min_y = footprint.front().y();
-  double max_y = min_y;
-  for (const auto & p : footprint) {
-    min_x = std::min(min_x, p.x());
-    max_x = std::max(max_x, p.x());
-    min_y = std::min(min_y, p.y());
-    max_y = std::max(max_y, p.y());
-  }
-  // A line that meets no edge of the ring is wholly inside or wholly outside it. A line of one
-  // point is a segment of zero length.
-  const size_t segments = std::max<size_t>(line.size() - 1, 1);
-  for (size_t i = 0; i < segments; ++i) {
-    const Point2d & a = line[i];
-    const Point2d & b = line[std::min(i + 1, line.size() - 1)];
-    if (
-      std::max(a.x(), b.x()) < min_x || std::min(a.x(), b.x()) > max_x ||
-      std::max(a.y(), b.y()) < min_y || std::min(a.y(), b.y()) > max_y) {
-      continue;
-    }
-    for (size_t j = 0; j + 1 < footprint.size(); ++j) {
-      if (segments_touch(a, b, footprint[j], footprint[j + 1])) {
-        return true;
-      }
-    }
-  }
-  const Point2d & first = line.front();
-  if (first.x() < min_x || first.x() > max_x || first.y() < min_y || first.y() > max_y) {
-    return false;
-  }
-  return inside_ring(first, footprint);
+  return intersects_in_box(footprint, bg::return_envelope<Box2d>(footprint), line);
 }
 
 RoadBorderAvoidance::RoadBorderAvoidance(
@@ -321,10 +324,11 @@ RoadBorderAvoidanceResult RoadBorderAvoidance::adjust(
   std::vector<const RoadBorder *> same_level_borders;
   double reference_z = ego_pose.position.z;
   const auto intersects_any = [&same_level_borders](const LinearRing2d & footprint) {
+    const auto box = bg::return_envelope<Box2d>(footprint);
     return std::any_of(
       same_level_borders.begin(), same_level_borders.end(),
-      [&footprint](const RoadBorder * border) {
-        return footprint_intersects(footprint, border->line);
+      [&footprint, &box](const RoadBorder * border) {
+        return intersects_in_box(footprint, box, border->line);
       });
   };
 
