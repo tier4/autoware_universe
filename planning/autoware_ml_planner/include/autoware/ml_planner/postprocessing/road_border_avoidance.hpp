@@ -67,11 +67,21 @@ struct RoadBorder
 };
 
 /**
+ * @brief Whether the area of the closed ring `footprint` (interior and boundary) and the line
+ * string `line` share a point, touching included: the answer of boost::geometry::intersects for
+ * a simple ring, from orientation tests on the ring's edges and one point-in-ring test instead
+ * of boost's general turn computation, which allocates on every call.
+ */
+[[nodiscard]] bool footprint_intersects(
+  const autoware_utils_geometry::LinearRing2d & footprint,
+  const autoware_utils_geometry::LineString2d & line);
+
+/**
  * @brief Shifts raw model-output trajectory points laterally away from road borders.
  *
  * For every trajectory point the ego footprint (inflated by footprint_margin_m) is placed
  * at the point's pose and checked for overlap against the road border line strings of the
- * lanelet map (boost::geometry). Overlapping points are moved perpendicular to their
+ * lanelet map (footprint_intersects). Overlapping points are moved perpendicular to their
  * heading, away from the nearest border: up to three shift_step_m probes, then
  * bisection to max_lateral_shift_m (with a linear fallback if the cap still
  * collides). If the cap is reached the shift is kept as best effort. With

@@ -81,6 +81,51 @@ NearestPoint nearest_point_on_border(const RoadBorder & border, const Point2d & 
   return nearest;
 }
 
+/// Twice the signed area of the triangle (o, a, b): positive when b is left of o -> a.
+double cross(const Point2d & o, const Point2d & a, const Point2d & b)
+{
+  return (a.x() - o.x()) * (b.y() - o.y()) - (a.y() - o.y()) * (b.x() - o.x());
+}
+
+/// Whether p, already known to be collinear with a and b, lies on the segment a-b.
+bool within_box(const Point2d & p, const Point2d & a, const Point2d & b)
+{
+  return std::min(a.x(), b.x()) <= p.x() && p.x() <= std::max(a.x(), b.x()) &&
+         std::min(a.y(), b.y()) <= p.y() && p.y() <= std::max(a.y(), b.y());
+}
+
+/// Whether the segments a-b and c-d share a point, endpoints and collinear overlap included.
+bool segments_touch(const Point2d & a, const Point2d & b, const Point2d & c, const Point2d & d)
+{
+  const double d1 = cross(c, d, a);
+  const double d2 = cross(c, d, b);
+  const double d3 = cross(a, b, c);
+  const double d4 = cross(a, b, d);
+  if (
+    ((d1 > 0.0 && d2 < 0.0) || (d1 < 0.0 && d2 > 0.0)) &&
+    ((d3 > 0.0 && d4 < 0.0) || (d3 < 0.0 && d4 > 0.0))) {
+    return true;
+  }
+  return (d1 == 0.0 && within_box(a, c, d)) || (d2 == 0.0 && within_box(b, c, d)) ||
+         (d3 == 0.0 && within_box(c, a, b)) || (d4 == 0.0 && within_box(d, a, b));
+}
+
+/// Whether p is inside the closed ring by the crossing number; p is never on its boundary here.
+bool inside_ring(const Point2d & p, const LinearRing2d & ring)
+{
+  bool inside = false;
+  for (size_t i = 0; i + 1 < ring.size(); ++i) {
+    const Point2d & a = ring[i];
+    const Point2d & b = ring[i + 1];
+    if (
+      (a.y() > p.y()) != (b.y() > p.y()) &&
+      p.x() < a.x() + (b.x() - a.x()) * (p.y() - a.y()) / (b.y() - a.y())) {
+      inside = !inside;
+    }
+  }
+  return inside;
+}
+
 const RoadBorder * find_nearest_overlapping_border(
   const std::vector<const RoadBorder *> & borders, const LinearRing2d & footprint,
   const Point2d & position)
@@ -88,7 +133,7 @@ const RoadBorder * find_nearest_overlapping_border(
   const RoadBorder * nearest_border = nullptr;
   double min_sq_dist = std::numeric_limits<double>::max();
   for (const RoadBorder * border : borders) {
-    if (!bg::intersects(footprint, border->line)) {
+    if (!footprint_intersects(footprint, border->line)) {
       continue;
     }
     const double sq_dist = bg::comparable_distance(position, border->line);
@@ -157,6 +202,45 @@ bool find_clear_offset(
   return true;
 }
 }  // namespace
+
+bool footprint_intersects(const LinearRing2d & footprint, const LineString2d & line)
+{
+  if (footprint.size() < 4 || line.empty()) {
+    return false;
+  }
+  double min_x = footprint.front().x();
+  double max_x = min_x;
+  double min_y = footprint.front().y();
+  double max_y = min_y;
+  for (const auto & p : footprint) {
+    min_x = std::min(min_x, p.x());
+    max_x = std::max(max_x, p.x());
+    min_y = std::min(min_y, p.y());
+    max_y = std::max(max_y, p.y());
+  }
+  // A line that meets no edge of the ring is wholly inside or wholly outside it. A line of one
+  // point is a segment of zero length.
+  const size_t segments = std::max<size_t>(line.size() - 1, 1);
+  for (size_t i = 0; i < segments; ++i) {
+    const Point2d & a = line[i];
+    const Point2d & b = line[std::min(i + 1, line.size() - 1)];
+    if (
+      std::max(a.x(), b.x()) < min_x || std::min(a.x(), b.x()) > max_x ||
+      std::max(a.y(), b.y()) < min_y || std::min(a.y(), b.y()) > max_y) {
+      continue;
+    }
+    for (size_t j = 0; j + 1 < footprint.size(); ++j) {
+      if (segments_touch(a, b, footprint[j], footprint[j + 1])) {
+        return true;
+      }
+    }
+  }
+  const Point2d & first = line.front();
+  if (first.x() < min_x || first.x() > max_x || first.y() < min_y || first.y() > max_y) {
+    return false;
+  }
+  return inside_ring(first, footprint);
+}
 
 RoadBorderAvoidance::RoadBorderAvoidance(
   const RoadBorderAvoidanceParams & params,
@@ -236,7 +320,9 @@ RoadBorderAvoidanceResult RoadBorderAvoidance::adjust(
   const auto intersects_any = [&same_level_borders](const LinearRing2d & footprint) {
     return std::any_of(
       same_level_borders.begin(), same_level_borders.end(),
-      [&footprint](const RoadBorder * border) { return bg::intersects(footprint, border->line); });
+      [&footprint](const RoadBorder * border) {
+        return footprint_intersects(footprint, border->line);
+      });
   };
 
   // Signed lateral offset from the raw position (positive = left of the heading). With
