@@ -67,10 +67,14 @@ struct RoadBorder
 };
 
 /**
- * @brief Whether the area of the closed ring `footprint` (interior and boundary) and the line
- * string `line` share a point, touching included: the answer of boost::geometry::intersects for
- * a simple ring, from orientation tests on the ring's edges and one point-in-ring test instead
- * of boost's general turn computation, which allocates on every call.
+ * @brief Whether the simple closed ring `footprint` (its interior and boundary, first point
+ * repeated last) and the line string `line` share a point, touching included, as
+ * boost::geometry::intersects decides it.
+ *
+ * A line of one point is that point. An empty line, or a ring of fewer than four points, shares
+ * no point. When the line passes exactly through a vertex or along an edge of the ring, the
+ * answer comes from double arithmetic without a tolerance, so it can differ from boost's by
+ * rounding there.
  */
 [[nodiscard]] bool footprint_intersects(
   const autoware_utils_geometry::LinearRing2d & footprint,

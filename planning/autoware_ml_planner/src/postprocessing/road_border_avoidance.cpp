@@ -21,6 +21,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
 #include <limits>
 #include <string>
 #include <utility>
@@ -82,7 +83,7 @@ NearestPoint nearest_point_on_border(const RoadBorder & border, const Point2d & 
 }
 
 /// Twice the signed area of the triangle (o, a, b): positive when b is left of o -> a.
-double cross(const Point2d & o, const Point2d & a, const Point2d & b)
+double cross_product(const Point2d & o, const Point2d & a, const Point2d & b)
 {
   return (a.x() - o.x()) * (b.y() - o.y()) - (a.y() - o.y()) * (b.x() - o.x());
 }
@@ -97,10 +98,10 @@ bool within_box(const Point2d & p, const Point2d & a, const Point2d & b)
 /// Whether the segments a-b and c-d share a point, endpoints and collinear overlap included.
 bool segments_touch(const Point2d & a, const Point2d & b, const Point2d & c, const Point2d & d)
 {
-  const double d1 = cross(c, d, a);
-  const double d2 = cross(c, d, b);
-  const double d3 = cross(a, b, c);
-  const double d4 = cross(a, b, d);
+  const double d1 = cross_product(c, d, a);
+  const double d2 = cross_product(c, d, b);
+  const double d3 = cross_product(a, b, c);
+  const double d4 = cross_product(a, b, d);
   if (
     ((d1 > 0.0 && d2 < 0.0) || (d1 < 0.0 && d2 > 0.0)) &&
     ((d3 > 0.0 && d4 < 0.0) || (d3 < 0.0 && d4 > 0.0))) {
@@ -205,6 +206,8 @@ bool find_clear_offset(
 
 bool footprint_intersects(const LinearRing2d & footprint, const LineString2d & line)
 {
+  // A closed ring has at least three corners plus the repeated first one; a shorter ring has no
+  // area, and an empty line no point, so neither can share a point with the other.
   if (footprint.size() < 4 || line.empty()) {
     return false;
   }

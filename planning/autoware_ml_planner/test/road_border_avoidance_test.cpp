@@ -21,7 +21,6 @@
 #include <gtest/gtest.h>
 
 #include <cmath>
-#include <random>
 #include <vector>
 
 namespace autoware::ml_planner::test
@@ -34,6 +33,7 @@ using autoware_planning_msgs::msg::Trajectory;
 using autoware_planning_msgs::msg::TrajectoryPoint;
 using autoware_utils_geometry::LinearRing2d;
 using autoware_utils_geometry::LineString2d;
+using autoware_utils_geometry::Point2d;
 
 class RoadBorderAvoidanceTest : public ::testing::Test
 {
@@ -288,34 +288,39 @@ TEST_F(RoadBorderAvoidanceTest, IgnoresOverpassPartOfBorderOnEgoLevel)
   EXPECT_EQ(result.num_unresolved_points, 0U);
 }
 
-// The inflated footprint placed at (x, y) with heading yaw, as adjust() places it.
-LinearRing2d placed_footprint(
-  const LinearRing2d & base, const double x, const double y, const double yaw)
+// The fractional part of i * step: for an irrational step, a deterministic sweep that spreads
+// evenly over [0, 1) without falling on a grid.
+double sweep(const int i, const double step)
 {
-  LinearRing2d placed;
-  for (const auto & p : base) {
-    placed.emplace_back(
-      std::cos(yaw) * p.x() - std::sin(yaw) * p.y() + x,
-      std::sin(yaw) * p.x() + std::cos(yaw) * p.y() + y);
-  }
-  return placed;
+  double whole = 0.0;
+  return std::modf(i * step, &whole);
 }
 
-TEST_F(RoadBorderAvoidanceTest, FootprintIntersectsAgreesWithBoostOnRandomSegments)
+// The inflated test footprint with its base_link at (x, y) and heading yaw.
+LinearRing2d footprint_at(
+  const autoware::vehicle_info_utils::VehicleInfo & vehicle_info, const double margin,
+  const double x, const double y, const double yaw)
 {
-  const LinearRing2d base = vehicle_info_.createFootprint(params_.footprint_margin_m);
-  std::mt19937 rng(7);
-  std::uniform_real_distribution<double> coordinate(-8.0, 8.0);
-  std::uniform_real_distribution<double> angle(-M_PI, M_PI);
-  std::uniform_real_distribution<double> length(0.05, 12.0);
+  geometry_msgs::msg::Pose pose;
+  pose.position.x = x;
+  pose.position.y = y;
+  pose.orientation = autoware_utils::create_quaternion_from_yaw(yaw);
+  return vehicle_info.createFootprint(margin, pose);
+}
+
+TEST_F(RoadBorderAvoidanceTest, FootprintIntersectsAgreesWithBoostOnSweptSegments)
+{
+  const auto angle = [](const double u) { return M_PI * (2.0 * u - 1.0); };
   size_t hits = 0;
   for (int pose = 0; pose < 50; ++pose) {
-    const LinearRing2d footprint = placed_footprint(base, 1.0, -0.5, angle(rng));
+    const LinearRing2d footprint = footprint_at(
+      vehicle_info_, params_.footprint_margin_m, 1.0, -0.5, angle(sweep(pose, std::sqrt(13.0))));
     for (int i = 0; i < 2000; ++i) {
-      const double x = coordinate(rng);
-      const double y = coordinate(rng);
-      const double heading = angle(rng);
-      const double l = length(rng);
+      const int k = pose * 2000 + i;
+      const double x = 16.0 * sweep(k, std::sqrt(2.0)) - 8.0;
+      const double y = 16.0 * sweep(k, std::sqrt(3.0)) - 8.0;
+      const double heading = angle(sweep(k, std::sqrt(5.0)));
+      const double l = 0.05 + 11.95 * sweep(k, std::sqrt(7.0));
       LineString2d segment;
       segment.emplace_back(x, y);
       segment.emplace_back(x + l * std::cos(heading), y + l * std::sin(heading));
@@ -362,10 +367,70 @@ TEST_F(RoadBorderAvoidanceTest, FootprintIntersectsCountsTouchingAndContainedSeg
     {"one point inside", LineString2d{{1.0, 0.5}}, true},
     {"one point on the left edge", LineString2d{{1.0, left}}, true},
     {"one point outside", LineString2d{{1.0, left + 1e-6}}, false},
+    {"zero length inside", segment(1.0, 0.5, 1.0, 0.5), true},
+    {"zero length on the left edge", segment(1.0, left, 1.0, left), true},
+    {"zero length outside", segment(1.0, left + 1e-6, 1.0, left + 1e-6), false},
+    {"polyline whose second segment crosses", LineString2d{{-5.0, 5.0}, {1.0, 5.0}, {1.0, -5.0}},
+     true},
+    {"polyline inside", LineString2d{{0.0, 0.0}, {1.0, 0.5}, {2.0, -0.5}}, true},
+    {"polyline around the footprint", LineString2d{{-5.0, 5.0}, {10.0, 5.0}, {10.0, -5.0}}, false},
+    {"polyline ending on the front left corner",
+     LineString2d{{10.0, 5.0}, {10.0, left}, {front, left}}, true},
   };
   for (const auto & c : cases) {
     EXPECT_EQ(footprint_intersects(footprint, c.line), c.intersects) << c.name;
     EXPECT_EQ(boost::geometry::intersects(footprint, c.line), c.intersects) << c.name;
+  }
+  EXPECT_FALSE(footprint_intersects(footprint, LineString2d{}));
+}
+
+TEST_F(RoadBorderAvoidanceTest, FootprintIntersectsCountsExactTouchesOfARotatedFootprint)
+{
+  // A rotated footprint: its vertices are not on the axes, and every touching case below takes
+  // its coordinates from them, so it touches exactly. The near misses are 1 um off an edge.
+  const LinearRing2d footprint =
+    footprint_at(vehicle_info_, params_.footprint_margin_m, 1.0, -0.5, 0.3);
+  double center_x = 0.0;
+  double center_y = 0.0;
+  for (size_t i = 0; i + 1 < footprint.size(); ++i) {
+    center_x += footprint[i].x() / static_cast<double>(footprint.size() - 1);
+    center_y += footprint[i].y() / static_cast<double>(footprint.size() - 1);
+  }
+  for (size_t i = 0; i + 1 < footprint.size(); ++i) {
+    const auto & a = footprint[i];
+    const auto & b = footprint[i + 1];
+    // The unit normal of the edge a-b that points away from the footprint's centre.
+    const double length = std::hypot(b.x() - a.x(), b.y() - a.y());
+    double normal_x = (b.y() - a.y()) / length;
+    double normal_y = (a.x() - b.x()) / length;
+    const double mid_x = 0.5 * (a.x() + b.x());
+    const double mid_y = 0.5 * (a.y() + b.y());
+    if (normal_x * (mid_x - center_x) + normal_y * (mid_y - center_y) < 0.0) {
+      normal_x = -normal_x;
+      normal_y = -normal_y;
+    }
+    const auto outward = [&](const double distance) {
+      return Point2d{mid_x + distance * normal_x, mid_y + distance * normal_y};
+    };
+    struct Case
+    {
+      const char * name;
+      LineString2d line;
+      bool intersects;
+    };
+    const std::vector<Case> cases{
+      {"along the edge", LineString2d{a, b}, true},
+      {"from the corner outwards", LineString2d{a, outward(5.0)}, true},
+      {"from outside onto the corner", LineString2d{outward(5.0), b}, true},
+      {"from just outside outwards", LineString2d{outward(1e-6), outward(5.0)}, false},
+      {"from just inside outwards", LineString2d{outward(-1e-6), outward(5.0)}, true},
+    };
+    for (const auto & c : cases) {
+      EXPECT_EQ(footprint_intersects(footprint, c.line), c.intersects)
+        << "edge " << i << ": " << c.name;
+      EXPECT_EQ(boost::geometry::intersects(footprint, c.line), c.intersects)
+        << "edge " << i << ": " << c.name;
+    }
   }
 }
 
