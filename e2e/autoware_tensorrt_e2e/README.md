@@ -16,13 +16,21 @@ something, this node reports the same thing under the same name.
 
 ## Supported models
 
-| Model                     | Launch file                       | Sensing input                                                                   |
-| ------------------------- | --------------------------------- | ------------------------------------------------------------------------------- |
-| **ResWorld** (OnePlanner) | `e2e_planner_resworld.launch.xml` | Concatenated point cloud, frozen BEVFusion-L features, 3-frame temporal history |
+| Model                            | Launch file                              | Sensing input                                                                                                                     |
+| -------------------------------- | ---------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| **ResWorld** (OnePlanner)        | `e2e_planner_resworld.launch.xml`        | Concatenated point cloud, frozen BEVFusion-L features, 3-frame temporal history                                                   |
+| **ResWorld camera** (OnePlanner) | `e2e_planner_resworld_camera.launch.xml` | Five compressed surround cameras, camera BEV graph, 3-frame temporal history; HD map or a navigation map (`context.nav_map.path`) |
 
 ```bash
 ros2 launch autoware_tensorrt_e2e e2e_planner_resworld.launch.xml
+ros2 launch autoware_tensorrt_e2e e2e_planner_resworld_camera.launch.xml
 ```
+
+In the full stack, autoware_launch.xx1's `planning_setting:=resworld` picks one of the two with `resworld_sensor:=lidar`
+(the default) or `camera`. A camera model directory holds `camera_bev.onnx`, `resworld_planner.simplified.onnx`,
+`ml_package_resworld_camera.param.yaml` and, for a model without HD map, the `.navmap` file its ml_package names.
+[`FIELD_TEST_20261215.md`](FIELD_TEST_20261215.md) is the step-by-step manual for running the released models on the
+Japan taxi (download, model switch, build, checks).
 
 The model directory (by default `$HOME/autoware_data/OnePlanner`, one directory of its
 own under `~/autoware_data` as every other model package has) holds two graphs and one

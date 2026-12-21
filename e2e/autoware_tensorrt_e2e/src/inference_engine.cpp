@@ -74,7 +74,14 @@ TensorDataType to_tensor_dtype(const nvinfer1::DataType dtype, const std::string
 InferenceEngine::InferenceEngine(const Config & config)
 {
   load_engine(config);
-  CHECK_CUDA_ERROR(cudaStreamCreate(&stream_));
+  if (config.high_priority_stream) {
+    int least = 0;
+    int greatest = 0;
+    CHECK_CUDA_ERROR(cudaDeviceGetStreamPriorityRange(&least, &greatest));
+    CHECK_CUDA_ERROR(cudaStreamCreateWithPriority(&stream_, cudaStreamDefault, greatest));
+  } else {
+    CHECK_CUDA_ERROR(cudaStreamCreate(&stream_));
+  }
 }
 
 InferenceEngine::~InferenceEngine()
@@ -92,7 +99,8 @@ void InferenceEngine::load_engine(const Config & config)
   // A cached engine older than its ONNX is stale: this node hands TrtCommon no IO list to
   // validate against (it reads its bindings out of the engine instead), so nothing else
   // would notice, and it would run the previous export's weights. See engine_cache.hpp.
-  const std::string identity = config.precision + "+" + kPlannerBuildSettings;
+  const std::string identity =
+    config.precision + "+" + (config.allow_tf32 ? std::string("tf32-on") : std::string(kPlannerBuildSettings));
   drop_stale_engine(config.model_path, trt_config.engine_path.string(),
                     rclcpp::get_logger("tensorrt_e2e"), identity);
 
@@ -126,7 +134,9 @@ void InferenceEngine::load_engine(const Config & config)
     // ONNX by centimetres: up to 15 cm on the latency-aware ResWorld
     // (1.3.1.0-test2), 0.015 cm with TF32 off, for 2.3 ms more per inference (RTX PRO 6000).
     // The float16 layers of a float16-core graph are unaffected.
-    builder_config->clearFlag(nvinfer1::BuilderFlag::kTF32);
+    if (!config.allow_tf32) {
+      builder_config->clearFlag(nvinfer1::BuilderFlag::kTF32);
+    }
   }
   obey_graph_precision(config.precision);
 
@@ -149,6 +159,7 @@ void InferenceEngine::obey_graph_precision(const std::string & precision)
   std::vector<std::pair<nvinfer1::ILayer *, nvinfer1::DataType>> typed_layers;
   int fp32_layers = 0;
   int fp16_layers = 0;
+  int bf16_layers = 0;
   for (int i = 0; i < network->getNbLayers(); ++i) {
     auto * layer = network->getLayer(i);
     // A plugin negotiates its own I/O formats through supportsFormatCombination. Pinning one
@@ -165,7 +176,9 @@ void InferenceEngine::obey_graph_precision(const std::string & precision)
       continue;
     }
     const auto type = layer->getOutput(0)->getType();
-    if (type != nvinfer1::DataType::kFLOAT && type != nvinfer1::DataType::kHALF) {
+    if (
+      type != nvinfer1::DataType::kFLOAT && type != nvinfer1::DataType::kHALF &&
+      type != nvinfer1::DataType::kBF16) {
       continue;
     }
     bool uniform = true;
@@ -176,22 +189,29 @@ void InferenceEngine::obey_graph_precision(const std::string & precision)
       continue;
     }
     typed_layers.emplace_back(layer, type);
-    (type == nvinfer1::DataType::kHALF ? fp16_layers : fp32_layers)++;
+    (type == nvinfer1::DataType::kHALF   ? fp16_layers
+     : type == nvinfer1::DataType::kBF16 ? bf16_layers
+                                         : fp32_layers)++;
   }
-  if (fp16_layers == 0) {
+  if (fp16_layers == 0 && bf16_layers == 0) {
     return;  // an all-float32 graph: precision is the builder flag's business
   }
   if (precision != "fp16") {
     if (logger) {
       logger->log(
         nvinfer1::ILogger::Severity::kWARNING,
-        "The graph carries a float16 core (%d layers) but precision is \"%s\": the core is "
-        "upcast and the engine runs slower than the exporter intended",
-        fp16_layers, precision.c_str());
+        "The graph carries a float16 / bfloat16 core (%d layers) but precision is \"%s\": the "
+        "core is upcast and the engine runs slower than the exporter intended",
+        fp16_layers + bf16_layers, precision.c_str());
     }
     return;
   }
   builder_config->setFlag(nvinfer1::BuilderFlag::kOBEY_PRECISION_CONSTRAINTS);
+  // A bfloat16 core (a camera graph's ViT: float16's range is too small for its activations, and it
+  // trained under bf16 autocast) needs the builder to allow bfloat16 kernels at all.
+  if (bf16_layers > 0) {
+    builder_config->setFlag(nvinfer1::BuilderFlag::kBF16);
+  }
   for (auto & [layer, type] : typed_layers) {
     layer->setPrecision(type);
     for (int j = 0; j < layer->getNbOutputs(); ++j) {
@@ -201,9 +221,9 @@ void InferenceEngine::obey_graph_precision(const std::string & precision)
   if (logger) {
     logger->log(
       nvinfer1::ILogger::Severity::kINFO,
-      "The graph carries its own precision: %d layers float32, %d layers float16; the builder "
-      "obeys it",
-      fp32_layers, fp16_layers);
+      "The graph carries its own precision: %d layers float32, %d float16, %d bfloat16; the "
+      "builder obeys it",
+      fp32_layers, fp16_layers, bf16_layers);
   }
 }
 
@@ -374,19 +394,16 @@ std::string InferenceEngine::transfer_input(Binding & binding, const Tensor & te
   return "";
 }
 
-InferenceEngine::Result InferenceEngine::infer(const TensorMap & inputs)
+std::string InferenceEngine::stage_inputs(const TensorMap & inputs, cudaStream_t stream)
 {
-  Result result;
   for (auto & binding : input_bindings_) {
     const auto it = inputs.find(binding.spec.name);
     if (it == inputs.end()) {
-      result.error_msg = "Missing input tensor '" + binding.spec.name + "'";
-      return result;
+      return "Missing input tensor '" + binding.spec.name + "'";
     }
     const std::string error = transfer_input(binding, it->second);
     if (!error.empty()) {
-      result.error_msg = error;
-      return result;
+      return error;
     }
   }
 
@@ -394,11 +411,11 @@ InferenceEngine::Result InferenceEngine::infer(const TensorMap & inputs)
   // contiguous span of both blocks: copy each such run at once. Device-fed tensors sit
   // between runs and are skipped -- a BEV history is tens of megabytes that must never
   // ride along.
-  const auto flush = [this](const size_t begin, const size_t end) {
+  const auto flush = [this, stream](const size_t begin, const size_t end) {
     if (end > begin) {
       CHECK_CUDA_ERROR(cudaMemcpyAsync(
         device_inputs_.get() + begin, pinned_inputs_.get() + begin, end - begin,
-        cudaMemcpyHostToDevice, stream_));
+        cudaMemcpyHostToDevice, stream));
     }
   };
   size_t run_begin = 0;
@@ -415,7 +432,35 @@ InferenceEngine::Result InferenceEngine::infer(const TensorMap & inputs)
     }
   }
   flush(run_begin, run_end);
+  return "";
+}
 
+std::string InferenceEngine::enqueue_device(const TensorMap & inputs, cudaStream_t stream)
+{
+  std::string error = stage_inputs(inputs, stream);
+  if (!error.empty()) {
+    return error;
+  }
+  return trt_common_->enqueueV3(stream) ? "" : "Failed to enqueue inference";
+}
+
+const float * InferenceEngine::device_output(const std::string & name) const
+{
+  for (const auto & binding : output_bindings_) {
+    if (binding.spec.name == name) {
+      return reinterpret_cast<const float *>(binding.device);
+    }
+  }
+  return nullptr;
+}
+
+InferenceEngine::Result InferenceEngine::infer(const TensorMap & inputs)
+{
+  Result result;
+  result.error_msg = stage_inputs(inputs, stream_);
+  if (!result.error_msg.empty()) {
+    return result;
+  }
   if (!trt_common_->enqueueV3(stream_)) {
     result.error_msg = "Failed to enqueue inference";
     return result;

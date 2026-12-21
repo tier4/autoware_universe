@@ -68,6 +68,11 @@ namespace autoware::tensorrt_e2e
  *
  * Claimable tensors:
  * - `bev_feature_history` (name configurable) `[1, K, C, H, W]`: device-resident.
+ *
+ * `bev_feature.detection_only`: the detection head alone, beside a planner that reads another
+ * sensor (the camera models): no tensor is claimed and nothing is paced; every cloud is extracted
+ * on this provider's own stream and its objects are published from the point cloud callback itself,
+ * so perception's own detection stage can stay off.
  */
 class BevFeatureInputProvider : public InputProviderInterface
 {
@@ -80,7 +85,12 @@ public:
 
   std::string name() const override { return "bev_feature"; }
   std::vector<std::string> claim_inputs(const std::vector<TensorSpec> & engine_inputs) override;
-  void bind_stream(cudaStream_t stream) override { stream_ = stream; }
+  //! Detection-only keeps its own stream: its extraction overlaps the planner's pass instead of
+  //! queueing behind it.
+  void bind_stream(cudaStream_t stream) override
+  {
+    if (!detection_only_) stream_ = stream;
+  }
   bool pace(std::function<void()> on_data) override;
   void finish_tick() override;
 
@@ -126,6 +136,9 @@ private:
   //! autoware_bevfusion does, so that in a shared container we are subscribed before the
   //! CUDA concatenator registers itself as a blackboard producer.
   void subscribe();
+  //! Decode the head's proposals of the last extraction and publish them (waits for the
+  //! extraction).
+  void publish_detections();
 
   rclcpp::Node & node_;
 
@@ -147,6 +160,8 @@ private:
   // enable it or the graph does not carry it.
   DetectionPostprocessor::Config detection_config_;
   bool detection_requested_{false};
+  //! `bev_feature.detection_only`: see the class comment.
+  bool detection_only_{false};
   std::unique_ptr<DetectionPostprocessor> detection_postprocessor_;
   rclcpp::Publisher<autoware_perception_msgs::msg::DetectedObjects>::SharedPtr
     detected_objects_pub_;

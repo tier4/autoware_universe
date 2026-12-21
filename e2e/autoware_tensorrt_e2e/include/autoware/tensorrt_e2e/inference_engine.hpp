@@ -55,6 +55,15 @@ public:
     //! (`trt_workspace_mib`) because it is a property of the deployment host,
     //! not of the model.
     size_t max_workspace_size{4ULL << 30U};
+    //! Let float32 layers use TF32 tensor cores. Off by default: a float32 planner disagrees with its own ONNX by
+    //! centimetres under TF32. A camera BEV graph's float32 islands (projection, normalisations, attention) lose
+    //! nothing measurable under it (cosine 0.99899 either way) and run in half the time (12.9 vs 27.7 ms, H100).
+    bool allow_tf32{false};
+    //! Create the engine's stream at the device's highest priority. The node's tick runs on it (the
+    //! planner and the providers bound to it), so a camera planner beside a detection-only LiDAR
+    //! extractor (default priority, its own stream) gets the GPU first whenever both have work
+    //! queued; the extractor fills the gaps.
+    bool high_priority_stream{false};
   };
 
   struct Result
@@ -90,6 +99,16 @@ public:
    */
   Result infer(const TensorMap & inputs);
 
+  /**
+   * @brief Run on `stream` and leave the outputs on the device (`device_output()`); nothing
+   * is waited for. A consumer queued on the same stream reads them complete; they are
+   * valid until the next call. For a provider-owned engine whose output feeds the planner
+   * engine on the tick's stream (the camera BEV extractor). Returns "" or the error.
+   */
+  std::string enqueue_device(const TensorMap & inputs, cudaStream_t stream);
+  //! The device buffer of output `name` (float32), or nullptr when the engine has none.
+  const float * device_output(const std::string & name) const;
+
 private:
   struct Binding
   {
@@ -122,6 +141,8 @@ private:
    */
   void obey_graph_precision(const std::string & precision);
   void introspect_and_bind();
+  /// Stage every input (host ones through the pinned block, copied on `stream`); "" or the error.
+  std::string stage_inputs(const TensorMap & inputs, cudaStream_t stream);
   /// Point the network at `address` for this binding, if it is not already there.
   void bind_address(Binding & binding, const void * address);
   /// Stage one input tensor: host data into the pinned block (with dtype conversion), or a
