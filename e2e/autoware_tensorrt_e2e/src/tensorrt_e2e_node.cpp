@@ -724,6 +724,12 @@ std::optional<EgoFrame> TensorrtE2eNode::create_ego_frame(bool & deferred)
   }
   ego.sensor_to_map = dp::utils::pose_to_matrix4d(sensor_reference);
   ego.map_to_sensor = dp::utils::inverse(ego.sensor_to_map);
+  if (recorded_ego_dynamics_ && map_at_planning_pose(derived_contract_)) {
+    // The Scene windows' map is cut around the planning pose: crop, slot order and route start
+    // there, and nothing is moved afterwards (map_tensors.hpp).
+    ego.sensor_to_map = ego.ego_to_map;
+    ego.map_to_sensor = ego.map_to_ego;
+  }
   waiting_for_ego_ = false;
   return ego;
 }

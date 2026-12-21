@@ -57,6 +57,10 @@ int main(int argc, char **argv) {
   check(interpolated_ego_dynamics("scene-v1"));
   for (const char * other : {"derived-v10", "derived-v12", "derived-v13", ""})
     check(!interpolated_ego_dynamics(other));
+  // The map cut around the planning pose only for scene-v1; the derived contracts at the cloud pose.
+  check(map_at_planning_pose("scene-v1"));
+  for (const char * other : {"derived-v10", "derived-v12", "derived-v13", ""})
+    check(!map_at_planning_pose(other));
   // The former table only for the data that carried it; derived-v13 is fed vehicle_info.
   check(ego_shape_from_training_table("derived-v10"));
   check(ego_shape_from_training_table("derived-v12"));

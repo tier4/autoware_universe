@@ -44,7 +44,8 @@ namespace autoware::tensorrt_e2e
  *
  * scene-v1 (models trained on public Scene windows) is fed vehicle_info as well, the map of
  * MapConversionOptions::scene_v1 (vehicle lanes only; the speed limit as km/h / 3.6), and
- * the ego dynamics T4Scene records them (interpolated_ego_dynamics).
+ * the ego dynamics T4Scene records them (interpolated_ego_dynamics). Its map slots are
+ * selected, ordered and written around the planning pose (map_at_planning_pose).
  */
 inline constexpr std::array<std::string_view, 4> DERIVED_CONTRACTS{
   "derived-v10", "derived-v12", "derived-v13", "scene-v1"};
@@ -76,6 +77,18 @@ inline bool ego_shape_from_training_table(std::string_view contract)
  * heading_rate fallback. The derived-v* contracts read the latest sample at or before it.
  */
 inline bool interpolated_ego_dynamics(std::string_view contract)
+{
+  return contract == "scene-v1";
+}
+
+/**
+ * @brief Whether a model of ``contract`` sees its map slots selected, ordered and written
+ * around the planning pose: scene-v1 windows re-express the map at T + L with the window's own
+ * frame (OnePlanner ``map_slots(scene, row, context, frame)``). The derived-v* models were
+ * trained with the crop, the slot order and the route start at the cloud pose and the points
+ * moved into the planning frame afterwards. Under ``cloud_stamp`` the two poses are one.
+ */
+inline bool map_at_planning_pose(std::string_view contract)
 {
   return contract == "scene-v1";
 }
