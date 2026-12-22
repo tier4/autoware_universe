@@ -57,7 +57,7 @@ std::optional<Side<std::optional<DeparturePointPair>>> BoundaryDepartureEvaluato
       param_.low_boundary.height_threshold_m);
 
   return severity_evaluator::evaluate_projections_severity(
-    projections_to_bound, param_, ego_state, vehicle_info_);
+    projections_to_bound, param_, ego_state);
 }
 
 }  // namespace autoware::boundary_departure_checker
