@@ -685,6 +685,35 @@ validator:
       default_value: [road_border]
       description: boundary types to detect
       read_only: true
+    low_boundary:
+      height_threshold_m:
+        type: double
+        default_value: 0.0
+        description: a boundary lower than this height uses the footprint with footprint_offset. The boundary height is the boundary z at the point closest to the trajectory point, minus the z of the trajectory point. The value 0.0 turns this off [m]
+        validation:
+          gt_eq<>: [0.0]
+        read_only: false
+      footprint_offset:
+        front_m:
+          type: double
+          default_value: 0.0
+          description: offset of the front edge of the footprint for low boundaries. A positive value expands the footprint and a negative value shrinks it [m]
+          read_only: false
+        rear_m:
+          type: double
+          default_value: 0.0
+          description: offset of the rear edge of the footprint for low boundaries. A positive value expands the footprint and a negative value shrinks it [m]
+          read_only: false
+        left_m:
+          type: double
+          default_value: 0.0
+          description: offset of the left edge of the footprint for low boundaries. A positive value expands the footprint and a negative value shrinks it [m]
+          read_only: false
+        right_m:
+          type: double
+          default_value: 0.0
+          description: offset of the right edge of the footprint for low boundaries. A positive value expands the footprint and a negative value shrinks it [m]
+          read_only: false
 
   pseudo_emergency_stop:
     enable:

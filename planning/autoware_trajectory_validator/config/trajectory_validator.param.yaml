@@ -176,6 +176,13 @@
       enable_developer_marker: false
       lateral_margin_m: 0.01
       longitudinal_margin_m: 1.0
+      low_boundary:
+        height_threshold_m: 0.0
+        footprint_offset:
+          front_m: 0.0
+          rear_m: 0.0
+          left_m: 0.0
+          right_m: 0.0
       near_boundary_lateral_th_m: 0.2
       max_deceleration_mps2: -4.0
       max_jerk_mps3: -5.0

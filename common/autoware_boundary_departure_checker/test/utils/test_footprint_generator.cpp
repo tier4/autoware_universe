@@ -19,6 +19,7 @@
 
 #include <gtest/gtest.h>
 
+#include <limits>
 #include <vector>
 
 namespace autoware::boundary_departure_checker
@@ -261,5 +262,85 @@ TEST_F(FootprintGeneratorTest, TestGetSidesFromFootprints)
   EXPECT_DOUBLE_EQ(sides_array[1].left.first.y(), offset_fp[VehicleInfo::FrontLeftIndex].y());
   EXPECT_DOUBLE_EQ(sides_array[1].right.second.x(), offset_fp[VehicleInfo::RearRightIndex].x());
   EXPECT_DOUBLE_EQ(sides_array[1].right.second.y(), offset_fp[VehicleInfo::RearRightIndex].y());
+}
+
+TEST_F(FootprintGeneratorTest, TestIsValidOffset)
+{
+  // 1-line summary: Verifies that an offset is valid only while the footprint length and width
+  // stay finite and more than zero.
+
+  // Arrange: the vehicle is 4.89 m long (1.0 + 2.79 + 1.1) and 4.268 m wide (1.64 + 2.5 + 0.128).
+  FootprintOffset expand_and_shrink;
+  expand_and_shrink.front_m = 0.5;
+  expand_and_shrink.left_m = -0.1;
+
+  FootprintOffset small_width;  // width 0.068 m
+  small_width.left_m = -2.5;
+  small_width.right_m = -1.7;
+
+  FootprintOffset negative_width;  // width -0.032 m
+  negative_width.left_m = -2.5;
+  negative_width.right_m = -1.8;
+
+  FootprintOffset small_length;  // length 0.09 m
+  small_length.front_m = -3.0;
+  small_length.rear_m = -1.8;
+
+  FootprintOffset negative_length;  // length -0.11 m
+  negative_length.front_m = -3.0;
+  negative_length.rear_m = -2.0;
+
+  FootprintOffset infinite_length;  // a YAML .inf value
+  infinite_length.front_m = std::numeric_limits<double>::infinity();
+
+  FootprintOffset infinite_width;
+  infinite_width.left_m = std::numeric_limits<double>::infinity();
+
+  // Act & Assert:
+  EXPECT_TRUE(footprints::is_valid_offset(vehicle_info_, FootprintOffset{}));
+  EXPECT_TRUE(footprints::is_valid_offset(vehicle_info_, expand_and_shrink));
+  EXPECT_TRUE(footprints::is_valid_offset(vehicle_info_, small_width));
+  EXPECT_FALSE(footprints::is_valid_offset(vehicle_info_, negative_width));
+  EXPECT_TRUE(footprints::is_valid_offset(vehicle_info_, small_length));
+  EXPECT_FALSE(footprints::is_valid_offset(vehicle_info_, negative_length));
+  EXPECT_FALSE(footprints::is_valid_offset(vehicle_info_, infinite_length));
+  EXPECT_FALSE(footprints::is_valid_offset(vehicle_info_, infinite_width));
+}
+
+TEST_F(FootprintGeneratorTest, TestFootprintOffsetMovesEachSide)
+{
+  // 1-line summary: Verifies that the footprint offset moves each side by its own value.
+
+  // Arrange: without the offset, the footprint at (0, 0) goes from x = -1.1 (rear overhang) to
+  // x = 3.79 (wheel base 2.79 + front overhang 1.0), and from y = -0.948 (0.82 + 0.128) to
+  // y = 3.32 (0.82 + 2.5).
+  FootprintOffset offset;
+  offset.front_m = 0.1;
+  offset.rear_m = 0.2;
+  offset.left_m = -0.05;
+  offset.right_m = -0.08;
+
+  // Act:
+  const auto footprints = footprints::generate(pred_traj_, vehicle_info_, pose_with_cov_, offset);
+
+  // Assert:
+  ASSERT_EQ(footprints.size(), pred_traj_.size());
+  const auto & fp = footprints.front();
+  constexpr double front_x = 3.89;
+  constexpr double rear_x = -1.3;
+  constexpr double left_y = 3.27;
+  constexpr double right_y = -0.868;
+  constexpr double eps = 1e-9;
+  EXPECT_NEAR(fp[VehicleInfo::FrontLeftIndex].x(), front_x, eps);
+  EXPECT_NEAR(fp[VehicleInfo::FrontLeftIndex].y(), left_y, eps);
+  EXPECT_NEAR(fp[VehicleInfo::FrontRightIndex].x(), front_x, eps);
+  EXPECT_NEAR(fp[VehicleInfo::FrontRightIndex].y(), right_y, eps);
+  EXPECT_NEAR(fp[VehicleInfo::RearLeftIndex].x(), rear_x, eps);
+  EXPECT_NEAR(fp[VehicleInfo::RearLeftIndex].y(), left_y, eps);
+  EXPECT_NEAR(fp[VehicleInfo::RearRightIndex].x(), rear_x, eps);
+  EXPECT_NEAR(fp[VehicleInfo::RearRightIndex].y(), right_y, eps);
+
+  // The second trajectory point is at x = 1.0, so its footprint front is at 4.89.
+  EXPECT_NEAR(footprints[1][VehicleInfo::FrontLeftIndex].x(), front_x + 1.0, eps);
 }
 }  // namespace autoware::boundary_departure_checker
