@@ -161,7 +161,7 @@ TEST_F(TrajectoryOptimizerTest, SteeringAngleMarginKeepsThePlanInsideTheVehicleL
     params.weight_yaw = 10.0;
     params.steering_angle_margin_rad = margin_rad;
     TrajectoryOptimizer optimizer(params, vehicle_info_, 1);
-    const auto result = optimizer.optimize(raw, odometry_, 0.0, 0);
+    const auto result = optimizer.optimize(raw, odometry_, 0.0, 0.0, 0);
     EXPECT_TRUE(result.optimized) << "acados status: " << result.solver_status;
     double max_steering = 0.0;
     for (const auto & point : result.trajectory.points) {
@@ -364,23 +364,23 @@ TEST_F(TrajectoryOptimizerTest, DropPreviousSolutionsSkipsTemporalConsistency)
   // Far beyond the snap range: no goal latch interferes.
   const auto goal = make_pose(x0 + 1000.0, 0.0);
 
-  const auto first = optimizer.optimize(raw, odometry_, 0.0, 0, goal);
+  const auto first = optimizer.optimize(raw, odometry_, 0.0, 0.0, 0, goal);
   ASSERT_TRUE(first.optimized);
 
   raw.header.stamp.nanosec = 100000000;
-  const auto second = optimizer.optimize(raw, odometry_, 0.0, 0, goal);
+  const auto second = optimizer.optimize(raw, odometry_, 0.0, 0.0, 0, goal);
   ASSERT_TRUE(second.optimized);
   EXPECT_TRUE(second.temporal_applied);
 
   // A virtual pose reset: the next cycle must not be pulled toward the previous plan.
   optimizer.drop_previous_solutions();
   raw.header.stamp.nanosec = 200000000;
-  const auto after_reset = optimizer.optimize(raw, odometry_, 0.0, 0, goal);
+  const auto after_reset = optimizer.optimize(raw, odometry_, 0.0, 0.0, 0, goal);
   ASSERT_TRUE(after_reset.optimized) << "acados status: " << after_reset.solver_status;
   EXPECT_FALSE(after_reset.temporal_applied);
 
   raw.header.stamp.nanosec = 300000000;
-  const auto next = optimizer.optimize(raw, odometry_, 0.0, 0, goal);
+  const auto next = optimizer.optimize(raw, odometry_, 0.0, 0.0, 0, goal);
   ASSERT_TRUE(next.optimized);
   EXPECT_TRUE(next.temporal_applied);
 }
