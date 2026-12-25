@@ -293,6 +293,9 @@
                     "object_earlier": {
                       "type": "number",
                       "description": "PET margin when the object reaches the collision point earlier than ego [s]."
+                    },
+                    "object_earlier_judgement_bias": {
+                      "$ref": "#/definitions/labeled_double"
                     }
                   },
                   "required": [],
@@ -406,9 +409,7 @@
                 },
                 "ego_footprint_margin": { "$ref": "#/definitions/ego_footprint_margin" },
                 "object_assumed_acceleration": {
-                  "type": "number",
-                  "description": "Assumed object acceleration for RSS calculation (negative, m/s²).",
-                  "default": -1.0
+                  "$ref": "#/definitions/labeled_double"
                 },
                 "error_threshold": {
                   "type": "object",
@@ -477,15 +478,81 @@
             },
             "max_steering_angle": {
               "type": "number",
-              "description": "Maximum allowed front-wheel steering angle [rad].",
+              "description": "Maximum allowed front-wheel steering angle, used if steering_angle_limit is invalid [rad].",
               "default": 0.8,
               "minimum": 0.0
+            },
+            "steering_angle_limit": {
+              "type": "object",
+              "properties": {
+                "velocities_kmph": {
+                  "type": "array",
+                  "items": { "type": "number", "minimum": 0.0 },
+                  "description": "Speeds for the steering angle table, in strictly increasing order [km/h].",
+                  "default": [10.0, 20.0],
+                  "minItems": 1
+                },
+                "max_steering_angles_rad": {
+                  "type": "array",
+                  "items": { "type": "number", "minimum": 0.0 },
+                  "description": "Maximum allowed front-wheel steering angle, one per speed [rad].",
+                  "default": [0.9, 0.8],
+                  "minItems": 1
+                }
+              },
+              "required": ["velocities_kmph", "max_steering_angles_rad"],
+              "additionalProperties": false
             },
             "max_steering_rate": {
               "type": "number",
               "description": "Maximum allowed steering rate [rad/s].",
               "default": 0.3,
               "minimum": 0.0
+            },
+            "speed_limit_tolerance": {
+              "type": "object",
+              "properties": {
+                "speed_limits_kmph": {
+                  "type": "array",
+                  "items": { "type": "number" },
+                  "description": "Lanelet speed limits for the tolerance table, in increasing order [km/h].",
+                  "default": [10.0, 20.0, 30.0, 40.0],
+                  "minItems": 1
+                },
+                "tolerances_kmph": {
+                  "type": "array",
+                  "items": { "type": "number", "minimum": 0.0 },
+                  "description": "Speed above the lanelet speed limit that is still allowed, one per speed limit [km/h].",
+                  "default": [1.0, 2.0, 3.0, 5.0],
+                  "minItems": 1
+                }
+              },
+              "required": ["speed_limits_kmph", "tolerances_kmph"],
+              "additionalProperties": false
+            },
+            "switch_acceleration": {
+              "type": "object",
+              "properties": {
+                "enable": {
+                  "type": "boolean",
+                  "description": "Enable the cross-source acceleration continuity check. A violation is HIGH_CAUTION and only penalizes ranking. The check needs the selector-filled previous source and the cycle generator_names map; otherwise it skips.",
+                  "default": true
+                },
+                "max_switch_accel_delta": {
+                  "type": "number",
+                  "description": "Maximum allowed increase of near-ego trajectory acceleration above ego acceleration on a generator change [m/s^2]. Requires the selector-filled previous source and the cycle generator_names map.",
+                  "default": 1.0,
+                  "minimum": 0.0
+                },
+                "max_switch_decel_delta": {
+                  "type": "number",
+                  "description": "Maximum allowed decrease of near-ego trajectory acceleration below ego acceleration on a generator change [m/s^2]. Requires the selector-filled previous source and the cycle generator_names map.",
+                  "default": 0.5,
+                  "minimum": 0.0
+                }
+              },
+              "required": ["enable", "max_switch_accel_delta", "max_switch_decel_delta"],
+              "additionalProperties": false
             }
           },
           "required": [],
@@ -518,6 +585,13 @@
               "default": 0.3,
               "minimum": 0.0
             },
+            "object_confirm_time_th": {
+              "type": "number",
+              "description": "Duration a target object must be seen before it can obstruct [s].",
+              "default": 0.3,
+              "minimum": 0.0,
+              "maximum": 10.0
+            },
             "distance_hysteresis_th": {
               "type": "number",
               "description": "Hysteresis threshold to consider the object as the same object [m].",
@@ -546,6 +620,13 @@
               "type": "boolean",
               "description": "Whether to use the embedded trajectory time to evaluate the stop duration.",
               "default": false
+            },
+            "max_approach_angle": {
+              "type": "number",
+              "description": "Maximum angle between object velocity and the crosswalk crossing axis for a moving object to be treated as approaching [rad].",
+              "default": 1.047,
+              "minimum": 0.0,
+              "maximum": 1.5707963267948966
             },
             "stopping_params": {
               "type": "object",
@@ -783,6 +864,11 @@
               "default": 0.15,
               "minimum": 0.0
             },
+            "enable_align_to_ego_pose": {
+              "type": "boolean",
+              "description": "Correct the trajectory poses near the ego vehicle to match the measured ego pose.",
+              "default": true
+            },
             "enable_developer_marker": {
               "type": "boolean",
               "description": "Publish diagnostic visualization markers intended for developer use.",
@@ -793,6 +879,48 @@
               "items": { "type": "string" },
               "description": "List of lanelet boundary type strings to treat as uncrossable (e.g., 'road_border').",
               "default": ["road_border"]
+            },
+            "low_boundary": {
+              "type": "object",
+              "description": "Footprint selection for boundaries that are lower than a height threshold, such as curbs. The boundary height is the boundary z at the point closest to the trajectory point, minus the z of the trajectory point.",
+              "properties": {
+                "height_threshold_m": {
+                  "type": "number",
+                  "description": "A boundary lower than this height uses the footprint with footprint_offset. The value 0.0 turns this off [m].",
+                  "default": 0.0,
+                  "minimum": 0.0
+                },
+                "footprint_offset": {
+                  "type": "object",
+                  "description": "Offset of each side of the footprint for low boundaries. A positive value expands that side and a negative value shrinks it. The footprint length and width must stay more than zero.",
+                  "properties": {
+                    "front_m": {
+                      "type": "number",
+                      "description": "Offset of the front edge [m].",
+                      "default": 0.0
+                    },
+                    "rear_m": {
+                      "type": "number",
+                      "description": "Offset of the rear edge [m].",
+                      "default": 0.0
+                    },
+                    "left_m": {
+                      "type": "number",
+                      "description": "Offset of the left edge [m].",
+                      "default": 0.0
+                    },
+                    "right_m": {
+                      "type": "number",
+                      "description": "Offset of the right edge [m].",
+                      "default": 0.0
+                    }
+                  },
+                  "required": [],
+                  "additionalProperties": false
+                }
+              },
+              "required": [],
+              "additionalProperties": false
             }
           },
           "required": [],

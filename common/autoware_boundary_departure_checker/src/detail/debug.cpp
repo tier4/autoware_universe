@@ -24,6 +24,7 @@
 
 #include <std_msgs/msg/detail/color_rgba__struct.hpp>
 
+#include <algorithm>
 #include <cmath>
 #include <string>
 
@@ -215,8 +216,64 @@ MarkerArray create_virtual_wall_marker(
   return marker_array;
 }
 
+MarkerArray create_pose_alignment_markers(
+  const footprints::Footprints & aligned_footprints, const size_t aligned_count,
+  const builtin_interfaces::msg::Time & curr_time, const double base_link_z)
+{
+  MarkerArray marker_array;
+  const auto count = std::min(aligned_count, aligned_footprints.size());
+  if (count == 0) {
+    return marker_array;
+  }
+
+  auto marker = autoware_utils_visualization::create_default_marker(
+    "map", curr_time, "aligned_footprint", 0, Marker::LINE_LIST,
+    autoware_utils_visualization::create_marker_scale(0.05, 0.0, 0.0), color::aqua());
+
+  for (size_t idx = 0; idx < count; ++idx) {
+    const auto & footprint = aligned_footprints.at(idx);
+    for (size_t i = 0; i + 1 < footprint.size(); ++i) {
+      marker.points.push_back(autoware_utils_geometry::to_msg(footprint.at(i).to_3d(base_link_z)));
+      marker.points.push_back(
+        autoware_utils_geometry::to_msg(footprint.at(i + 1).to_3d(base_link_z)));
+    }
+  }
+  marker_array.markers.push_back(marker);
+
+  return marker_array;
+}
+
+/**
+ * @brief Create a marker that draws every footprint along the trajectory.
+ * @param[in] footprints footprints along the trajectory
+ * @param[in] ns marker namespace
+ * @param[in] curr_time current time
+ * @param[in] base_link_z z-coordinate of the base_link
+ * @param[in] color line color
+ * @return line list marker of the footprint edges
+ */
+Marker create_footprint_marker(
+  const footprints::Footprints & footprints, const std::string & ns,
+  const builtin_interfaces::msg::Time & curr_time, const double base_link_z,
+  const std_msgs::msg::ColorRGBA & color)
+{
+  auto marker = autoware_utils_visualization::create_default_marker(
+    "map", curr_time, ns, 0, Marker::LINE_LIST,
+    autoware_utils_visualization::create_marker_scale(0.05, 0.0, 0.0), color);
+
+  for (const auto & footprint : footprints) {
+    for (size_t i = 0; i + 1 < footprint.size(); ++i) {
+      marker.points.push_back(autoware_utils_geometry::to_msg(footprint.at(i).to_3d(base_link_z)));
+      marker.points.push_back(
+        autoware_utils_geometry::to_msg(footprint.at(i + 1).to_3d(base_link_z)));
+    }
+  }
+  return marker;
+}
+
 MarkerArray create_debug_markers(
   const HysteresisState & hysteresis_state, const footprints::Footprints & footprints,
+  const footprints::Footprints & low_boundary_footprints, const size_t aligned_count,
   const EgoDynamicState & ego_state, const bool enable_developer_marker)
 {
   builtin_interfaces::msg::Time curr_time = std::invoke([&ego_state]() {
@@ -254,6 +311,15 @@ MarkerArray create_debug_markers(
       marker_array.markers.push_back(
         create_projected_segment_bound_marker(side_value, side_str, curr_time, base_link_z));
     });
+
+  marker_array.markers.push_back(create_footprint_marker(
+    footprints, "original_footprint", curr_time, base_link_z, color::white(0.5)));
+  marker_array.markers.push_back(create_footprint_marker(
+    low_boundary_footprints, "low_boundary_footprint", curr_time, base_link_z, color::magenta()));
+
+  autoware_utils_visualization::append_marker_array(
+    create_pose_alignment_markers(footprints, aligned_count, curr_time, base_link_z),
+    &marker_array);
 
   return marker_array;
 }

@@ -20,11 +20,28 @@
 #include <gtest/gtest.h>
 
 #include <memory>
+#include <stdexcept>
 #include <vector>
 
 namespace autoware::boundary_departure_checker
 {
-UncrossableBoundaryChecker create_default_checker()
+UncrossableBoundaryDepartureParam create_default_param()
+{
+  UncrossableBoundaryDepartureParam param;
+  param.critical_departure_lateral_th_m = 0.01;  // [m]
+  param.on_time_buffer_s = 0.15;   // 150ms of continuous violation to trigger CRITICAL
+  param.off_time_buffer_s = 0.15;  // 150ms of continuous safety to clear CRITICAL
+  param.max_deceleration_mps2 = -4.0;
+  param.max_jerk_mps3 = -5.0;
+  param.brake_delay_s = 1.0;
+  param.time_to_departure_cutoff_s = 3.0;
+  param.boundary_types_to_detect = {"road_border"};
+  return param;
+}
+
+UncrossableBoundaryChecker create_default_checker(
+  const UncrossableBoundaryDepartureParam & param = create_default_param(),
+  const double border_z = 0.0)
 {
   // 1. Setup Vehicle Info (Standard Sedan Size)
   auto vehicle_info = autoware::vehicle_info_utils::createVehicleInfo(
@@ -40,21 +57,10 @@ UncrossableBoundaryChecker create_default_checker()
     0.70    // min_steer_angle [rad]
   );
 
-  // 2. Param
-  UncrossableBoundaryDepartureParam param;
-  param.critical_departure_lateral_th_m = 0.01;  // [m]
-  param.on_time_buffer_s = 0.15;   // 150ms of continuous violation to trigger CRITICAL
-  param.off_time_buffer_s = 0.15;  // 150ms of continuous safety to clear CRITICAL
-  param.max_deceleration_mps2 = -4.0;
-  param.max_jerk_mps3 = -5.0;
-  param.brake_delay_s = 1.0;
-  param.time_to_departure_cutoff_s = 3.0;
-  param.boundary_types_to_detect = {"road_border"};
-
-  // 3. Create a LaneletMap with a straight road border at Y = 2.0
+  // 2. Create a LaneletMap with a straight road border at Y = 2.0
   auto map = std::make_shared<lanelet::LaneletMap>();
-  lanelet::Point3d p1(lanelet::utils::getId(), -100.0, 2.0, 0.0);
-  lanelet::Point3d p2(lanelet::utils::getId(), 100.0, 2.0, 0.0);
+  lanelet::Point3d p1(lanelet::utils::getId(), -100.0, 2.0, border_z);
+  lanelet::Point3d p2(lanelet::utils::getId(), 100.0, 2.0, border_z);
   lanelet::LineString3d boundary_ls(lanelet::utils::getId(), {p1, p2});
   boundary_ls.attributes()[lanelet::AttributeName::Type] = "road_border";
   map->add(boundary_ls);
@@ -130,7 +136,121 @@ TEST(UncrossableBoundaryCheckerTest, TestCheckDepartureZeroVelocity)
 }
 
 // ==============================================================================
-// 2. Hysteresis and Time Buffering Tests
+// 2. Ego Pose Alignment Tests
+// ==============================================================================
+
+TrajectoryPoints create_stacked_trajectory(const double x, const double y, const double yaw)
+{
+  TrajectoryPoints traj;
+  for (int i = 0; i < 5; ++i) {
+    TrajectoryPoint p;
+    p.pose.position.x = x;
+    p.pose.position.y = y;
+    p.pose.orientation = autoware_utils_geometry::create_quaternion_from_yaw(yaw);
+    const double time = i * 0.5;
+    p.time_from_start.sec = static_cast<int32_t>(time);
+    p.time_from_start.nanosec = static_cast<uint32_t>((time - p.time_from_start.sec) * 1e9);
+    p.longitudinal_velocity_mps = 0.0F;
+    traj.push_back(p);
+  }
+  return traj;
+}
+
+EgoDynamicState create_stopped_ego_state(const double x, const double y, const double yaw)
+{
+  EgoDynamicState state;
+  state.pose_with_cov.pose.position.x = x;
+  state.pose_with_cov.pose.position.y = y;
+  state.pose_with_cov.pose.orientation = autoware_utils_geometry::create_quaternion_from_yaw(yaw);
+  for (auto & c : state.pose_with_cov.covariance) c = 0.0;
+  state.velocity = 0.0;
+  state.acceleration = 0.0;
+  state.current_time_s = 0.0;
+  return state;
+}
+
+TEST(UncrossableBoundaryCheckerTest, TestAlignToEgoPoseRejectsGeneratorYawError)
+{
+  // 1-line summary: A generator yaw error on a stopped ego raises no critical departure.
+
+  // Arrange: ego clears the boundary by 0.13 m, and the generator yaw puts a corner at Y = 2.09.
+  constexpr double ego_x = 0.0;
+  constexpr double ego_y = -1.45;
+  constexpr double generator_yaw_error_rad = 0.06;
+  auto traj = create_stacked_trajectory(ego_x, ego_y, generator_yaw_error_rad);
+  auto ego_state = create_stopped_ego_state(ego_x, ego_y, 0.0);
+
+  // Act:
+  auto checker = create_default_checker();
+  HysteresisState state;
+  auto result = checker.update_departure_status(traj, ego_state, state);
+
+  // Assert:
+  EXPECT_NE(result.status, DepartureType::CRITICAL);
+}
+
+TEST(UncrossableBoundaryCheckerTest, TestAlignToEgoPoseDisabledKeepsGeneratorPoses)
+{
+  // 1-line summary: With the alignment off, the generator yaw error raises a critical departure.
+  constexpr double ego_x = 0.0;
+  constexpr double ego_y = -1.45;
+  constexpr double generator_yaw_error_rad = 0.06;
+  auto traj = create_stacked_trajectory(ego_x, ego_y, generator_yaw_error_rad);
+  auto ego_state = create_stopped_ego_state(ego_x, ego_y, 0.0);
+
+  // Act:
+  auto checker = create_default_checker();
+  auto param_without_alignment = create_default_param();
+  param_without_alignment.enable_align_to_ego_pose = false;
+  checker.update_parameters(param_without_alignment);
+
+  HysteresisState state;
+  auto result = checker.update_departure_status(traj, ego_state, state);
+
+  // Assert:
+  EXPECT_EQ(result.status, DepartureType::CRITICAL);
+}
+
+TEST(UncrossableBoundaryCheckerTest, TestAlignToEgoPoseKeepsMeasuredDeparture)
+{
+  // 1-line summary: A measured ego pose across the boundary still raises a critical departure.
+  constexpr double ego_x = 0.0;
+  constexpr double ego_y = -1.45;
+  constexpr double measured_yaw_rad = 0.06;
+  auto traj = create_stacked_trajectory(ego_x, ego_y, measured_yaw_rad);
+  auto ego_state = create_stopped_ego_state(ego_x, ego_y, measured_yaw_rad);
+
+  // Act:
+  auto checker = create_default_checker();
+  HysteresisState state;
+  auto result = checker.update_departure_status(traj, ego_state, state);
+
+  // Assert:
+  EXPECT_EQ(result.status, DepartureType::CRITICAL);
+}
+
+TEST(UncrossableBoundaryCheckerTest, TestAlignToEgoPoseKeepsGeneratorPathAwayFromBoundary)
+{
+  // 1-line summary: An ego heading 0.2 rad off a clear trajectory raises no critical departure.
+  constexpr double ego_yaw_offset_rad = 0.2;
+  constexpr double safe_y = -2.5;
+  auto traj = create_trajectory(0.0, safe_y, 10.0, 0.0);
+
+  auto ego_state = create_ego_state(traj, 10.0, 0.0);
+  ego_state.pose_with_cov.pose.orientation =
+    autoware_utils_geometry::create_quaternion_from_yaw(ego_yaw_offset_rad);
+
+  // Act:
+  auto checker = create_default_checker();
+  HysteresisState state;
+  auto result = checker.update_departure_status(traj, ego_state, state);
+
+  // Assert:
+  EXPECT_NE(result.status, DepartureType::CRITICAL);
+}
+
+// ==============================================================================
+// 3. Hysteresis and Time Buffering Tests
 // ==============================================================================
 
 // clang-format off
@@ -261,5 +381,101 @@ TEST(UncrossableBoundaryCheckerTest, TestIndependentHysteresisStates)
   // Assert: state_b is unaffected by state_a's critical history.
   EXPECT_TRUE(res_b.status == DepartureType::NONE)
     << "Independent state_b must stay NONE and not inherit state_a's CRITICAL holdover.";
+}
+
+// ==============================================================================
+// Low Boundary Footprint Offset Tests
+// ==============================================================================
+TEST(UncrossableBoundaryCheckerTest, TestInvalidFootprintOffsetThrowsOnConstruction)
+{
+  // Verifies that an offset that removes the whole footprint width is rejected.
+  // The default checker vehicle is 4.268 m wide (1.64 + 2.5 + 0.128), so this offset gives
+  // -0.232 m.
+  auto param = create_default_param();
+  param.low_boundary.footprint_offset.left_m = -2.5;
+  param.low_boundary.footprint_offset.right_m = -2.0;
+
+  EXPECT_THROW(create_default_checker(param), std::invalid_argument);
+}
+
+TEST(UncrossableBoundaryCheckerTest, TestInvalidFootprintOffsetThrowsOnUpdate)
+{
+  // Verifies that a parameter update with an invalid offset is rejected.
+  // The default checker vehicle is 4.89 m long (1.0 + 2.79 + 1.1), so this offset gives -0.11 m.
+  auto checker = create_default_checker();
+  auto param = create_default_param();
+  param.low_boundary.footprint_offset.front_m = -5.0;
+
+  EXPECT_THROW(checker.update_parameters(param), std::invalid_argument);
+}
+
+// clang-format off
+/**
+ * Low boundary footprint tests:
+ *
+ *    Y ^
+ *  2.0 +----------------------------------  road border, z set by each test
+ *      |  : 0.18 m from the original footprint, 0.28 m with the left offset of -0.1 m
+ * 1.82 +----------------------------------  left side of the original footprint
+ *      |
+ * -1.5 |  >>> stopped trajectory           ---> X
+ *
+ * The left side is at Y = -1.5 + 0.82 + 2.5 = 1.82 (half of the tread plus the left overhang).
+ * The test vehicle is 0.128 m high, and the checker skips a border that is 0.128 m or more above
+ * ego. So the tall border is at z = 0.1 and the height threshold is 0.05 m.
+ */
+// clang-format on
+TEST(UncrossableBoundaryCheckerTest, TestLowBoundaryUsesFootprintOffset)
+{
+  // Arrange: a border at the ego z has a height of 0.0 m, lower than the 0.05 m threshold.
+  auto param = create_default_param();
+  param.low_boundary.height_threshold_m = 0.05;
+  param.low_boundary.footprint_offset.left_m = -0.1;
+  auto checker = create_default_checker(param, 0.0);
+  const auto traj = create_trajectory(0.0, -1.5, 0.0);
+  const auto ego_state = create_ego_state(traj, 0.0);
+
+  // Act:
+  HysteresisState state;
+  const auto result = checker.update_departure_status(traj, ego_state, state);
+
+  // Assert: the left side moves to Y = 1.72, so the distance is 2.0 - 1.72 = 0.28.
+  EXPECT_NEAR(result.lat_dist_to_uncrossable_bound, 0.28, 1e-6);
+}
+
+TEST(UncrossableBoundaryCheckerTest, TestTallBoundaryUsesOriginalFootprint)
+{
+  // Arrange: a border at z = 0.1 has a height of 0.1 m, not lower than the 0.05 m threshold.
+  auto param = create_default_param();
+  param.low_boundary.height_threshold_m = 0.05;
+  param.low_boundary.footprint_offset.left_m = -0.1;
+  auto checker = create_default_checker(param, 0.1);
+  const auto traj = create_trajectory(0.0, -1.5, 0.0);
+  const auto ego_state = create_ego_state(traj, 0.0);
+
+  // Act:
+  HysteresisState state;
+  const auto result = checker.update_departure_status(traj, ego_state, state);
+
+  // Assert: the left side stays at Y = 1.82, so the distance is 2.0 - 1.82 = 0.18.
+  EXPECT_NEAR(result.lat_dist_to_uncrossable_bound, 0.18, 1e-6);
+}
+
+TEST(UncrossableBoundaryCheckerTest, TestZeroHeightThresholdUsesOriginalFootprint)
+{
+  // Arrange: the same border at the ego z as the low boundary test, but with a threshold of 0.0.
+  auto param = create_default_param();
+  param.low_boundary.height_threshold_m = 0.0;
+  param.low_boundary.footprint_offset.left_m = -0.1;
+  auto checker = create_default_checker(param, 0.0);
+  const auto traj = create_trajectory(0.0, -1.5, 0.0);
+  const auto ego_state = create_ego_state(traj, 0.0);
+
+  // Act:
+  HysteresisState state;
+  const auto result = checker.update_departure_status(traj, ego_state, state);
+
+  // Assert: the low boundary check is off, so the distance is 2.0 - 1.82 = 0.18.
+  EXPECT_NEAR(result.lat_dist_to_uncrossable_bound, 0.18, 1e-6);
 }
 }  // namespace autoware::boundary_departure_checker

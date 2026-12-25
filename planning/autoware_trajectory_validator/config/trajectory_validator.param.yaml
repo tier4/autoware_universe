@@ -30,6 +30,10 @@
         pet_margin:
           ego_earlier: 0.6
           object_earlier: 1.0
+          object_earlier_judgement_bias:
+            base: 0.0
+            pedestrian: 0.0
+            bicycle: 0.0
         ego_footprint_margin:
           lateral:
             base: 0.3
@@ -97,7 +101,8 @@
           lateral: 0.0
           front: 0.0
           rear: 0.0
-        object_assumed_acceleration: -4.0
+        object_assumed_acceleration:
+          base: -4.0
         error_threshold:
           ego_acceleration: -4.0
 
@@ -109,18 +114,30 @@
       max_velocity_deviation: 100.0 # m/s
       max_lateral_acceleration: 9.8 # m/s^2
       max_distance_deviation: 100.0 # m
-      max_steering_angle: 0.8 # rad
+      max_steering_angle: 0.8 # rad, used if steering_angle_limit is invalid
+      steering_angle_limit: # linearly interpolated by the speed at each point, clamped at both ends
+        velocities_kmph: [10.0, 20.0] # km/h
+        max_steering_angles_rad: [0.9, 0.8] # rad
       max_steering_rate: 0.3 # rad/s
+      speed_limit_tolerance: # linearly interpolated by the lanelet speed limit, clamped at both ends
+        speed_limits_kmph: [10.0, 20.0, 30.0, 40.0] # km/h
+        tolerances_kmph: [1.0, 2.0, 3.0, 5.0] # km/h
+      switch_acceleration: # cross-generator continuity vs ego acceleration
+        enable: true
+        max_switch_accel_delta: 1.0 # m/s^2, candidate more positive than ego
+        max_switch_decel_delta: 0.5 # m/s^2, candidate more negative than ego
 
     crosswalk:
       object_types: ["pedestrian", "bicycle"]
       lon_detection_margin: 2.5 # [m] longitudinal extrusion length from crosswalk edge
       lat_detection_margin: 1.0 # [m] lateral extrusion length from crosswalk edge
       object_clear_time_th: 0.3 # [s] duration threshold to clear target object when no longer seen
+      object_confirm_time_th: 0.2 # [s] duration a target object must be seen before it can trigger a failure
       overshoot_tolerance: 0.1  # [m] maximum overshoot distance allowed to consider the trajectory feasible
       stop_duration: 3.0 # [s] minimum duration of the stop to consider the trajectory feasible
       arrived_distance_threshold: 5.0 # [m] threshold to check if the ego vehicle has arrived at crosswalk stop line
       use_trajectory_time: false # [bool] whether to use the embedded trajectory time to evaluate the stop duration
+      max_approach_angle: 1.309 # [rad] (75 degrees) maximum angle from the crossing axis for a moving object to count as approaching
       stopping_params:
         nominal_decel: 1.0 # [m/s^2] nominal deceleration to calculate the stop distance used as trajectory length limit
         nominal_jerk: 1.0 # [m/s^3] nominal jerk to calculate the stop distance used as trajectory length limit
@@ -155,9 +172,17 @@
     boundary_departure:
       boundary_types: ["road_border"]
       brake_delay_s: 1.0
+      enable_align_to_ego_pose: true
       enable_developer_marker: false
       lateral_margin_m: 0.01
       longitudinal_margin_m: 1.0
+      low_boundary:
+        height_threshold_m: 0.0
+        footprint_offset:
+          front_m: 0.0
+          rear_m: 0.0
+          left_m: 0.0
+          right_m: 0.0
       near_boundary_lateral_th_m: 0.2
       max_deceleration_mps2: -4.0
       max_jerk_mps3: -5.0

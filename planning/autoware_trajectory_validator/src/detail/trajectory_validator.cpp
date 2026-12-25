@@ -45,12 +45,20 @@ TrajectoryValidatorReport TrajectoryValidator::process(
 
   const auto uuid_to_generator_info = build_uuid_to_generator_info(input_trajectories);
 
+  // Cycle-level copy so every candidate shares the same generator-name lookup, built from the
+  // catalog above.
+  auto cycle_context = context;
+  cycle_context.generator_names.reserve(uuid_to_generator_info.size());
+  for (const auto & [uuid, entry] : uuid_to_generator_info) {
+    cycle_context.generator_names.emplace(uuid, entry.info.generator_name.data);
+  }
+
   for (const auto & candidate_trajectory : input_trajectories.candidate_trajectories) {
     const auto generator_entry =
       resolve_generator_info(candidate_trajectory.generator_id, uuid_to_generator_info);
 
     const auto validation_results = validate_candidate_trajectory(
-      plugins_, generator_entry.hex_generator_id, candidate_trajectory, context);
+      plugins_, generator_entry.hex_generator_id, candidate_trajectory, cycle_context);
 
     for (const auto & [plugin_name, elapsed_ms] : validation_results.processing_time_ms) {
       report.processing_time_ms[plugin_name] += elapsed_ms;

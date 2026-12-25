@@ -39,6 +39,26 @@ Side<ProjectionsToBound> get_closest_boundary_segments_from_side(
   const FootprintSideSegmentsArray & footprints_sides);
 
 /**
+ * @brief Calculate closest projections to road boundaries, with a separate footprint for low
+ * boundaries.
+ * @details At each trajectory point, separate_by_height splits the boundary segments of each side.
+ * A low segment is measured from the low boundary footprint, and a tall segment is measured from
+ * the original footprint. The projection with the smaller lateral distance is kept.
+ * @param[in] ego_pred_traj predicted trajectory
+ * @param[in] boundaries R-tree indexed boundary segments
+ * @param[in] footprints_sides list of side segments for each original footprint
+ * @param[in] low_boundary_footprints_sides list of side segments for each low boundary footprint,
+ * with the same size as footprints_sides
+ * @param[in] height_threshold_m height below which a segment is low, 0.0 turns this off [m]
+ * @return closest projections to boundaries for both sides
+ */
+Side<ProjectionsToBound> get_closest_boundary_segments_from_side(
+  const TrajectoryPoints & ego_pred_traj, const BoundarySegmentsBySide & boundaries,
+  const FootprintSideSegmentsArray & footprints_sides,
+  const FootprintSideSegmentsArray & low_boundary_footprints_sides,
+  const double height_threshold_m);
+
+/**
  * @brief Check if a boundary segment is closer to the reference ego side than the opposite side.
  * @param[in] boundary_segment boundary segment to check
  * @param[in] ego_side_ref_segment reference side of the ego vehicle
@@ -62,6 +82,30 @@ bool is_segment_within_ego_height(
   const double ego_height);
 
 /**
+ * @brief Calculate the height of a boundary segment above a trajectory point.
+ * @details The segment z is taken at the segment point that is closest to the trajectory point in
+ * 2D, by a linear interpolation between the two segment ends.
+ * @param[in] boundary_segment 3D boundary segment
+ * @param[in] ego_position position of the trajectory point
+ * @return segment z minus the z of the trajectory point [m]
+ */
+[[nodiscard]] double calc_boundary_height(
+  const autoware_utils_geometry::Segment3d & boundary_segment, const Point & ego_position);
+
+/**
+ * @brief Separate the boundary segments of one side into tall and low segments.
+ * @details A segment is low if height_threshold_m is more than 0.0 and the segment height from
+ * calc_boundary_height is lower than height_threshold_m. Each group keeps the input order.
+ * @param[in] segments boundary segments of one side
+ * @param[in] ego_position position of the trajectory point
+ * @param[in] height_threshold_m height below which a segment is low, 0.0 turns this off [m]
+ * @return boundary segments grouped by height
+ */
+[[nodiscard]] BoundarySegmentsByHeight separate_by_height(
+  const std::vector<Segment3dWithIdx> & segments, const Point & ego_position,
+  const double height_threshold_m);
+
+/**
  * @brief Find closest boundary segments from R-tree.
  * @param[in] rtree R-tree of boundary segments
  * @param[in] lanelet_map_ptr pointer to lanelet map
@@ -73,7 +117,7 @@ bool is_segment_within_ego_height(
  * @param[in] unique_id set of already processed segment IDs
  * @return list of closest boundary segments
  */
-std::vector<SegmentWithIdx> find_closest_boundary_segments(
+std::vector<Segment3dWithIdx> find_closest_boundary_segments(
   const UncrossableBoundariesRTree & rtree, const lanelet::LaneletMapPtr & lanelet_map_ptr,
   const UncrossableBoundaryDepartureParam & param, const Segment2d & ego_ref_segment,
   const Segment2d & ego_opposite_ref_segment, const double ego_z_position,

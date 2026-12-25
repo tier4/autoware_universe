@@ -16,22 +16,23 @@
 #define AUTOWARE__MPPI_OPTIMIZER__TRAJECTORY_MPPI_OPTIMIZER_HPP_
 
 #include "autoware/mppi_optimizer/first_order_dubins_mppi_interface.hpp"
+#include "autoware/mppi_optimizer/input_collision_activation_hold.hpp"
+#include "autoware/mppi_optimizer/mppi_application_status.hpp"
+#include "autoware/mppi_optimizer/preferred_lane_centerline.hpp"
 
 #include <autoware/avoidance_target_detector/boundary.hpp>
 #include <autoware/avoidance_target_detector/object_filtering.hpp>
-#include <autoware/trajectory_processor/trajectory_processor_plugin_base.hpp>
+#include <autoware/trajectory_modifier/trajectory_modifier_plugin_base.hpp>
 #include <autoware_mppi_optimizer/trajectory_mppi_optimizer_parameters.hpp>
 #include <autoware_utils_debug/debug_publisher.hpp>
 #include <autoware_utils_diagnostics/diagnostics_interface.hpp>
 #include <autoware_utils_rclcpp/polling_subscriber.hpp>
 
 #include <autoware_internal_planning_msgs/msg/velocity_limit.hpp>
-#include <autoware_map_msgs/msg/lanelet_map_bin.hpp>
 #include <autoware_planning_msgs/msg/trajectory.hpp>
 #include <nav_msgs/msg/odometry.hpp>
 #include <std_msgs/msg/bool.hpp>
 #include <std_msgs/msg/header.hpp>
-#include <unique_identifier_msgs/msg/uuid.hpp>
 #include <visualization_msgs/msg/marker_array.hpp>
 
 #include <cstddef>
@@ -45,21 +46,21 @@
 namespace autoware::mppi_optimizer::plugin
 {
 
-using TrajectoryPoints = autoware::trajectory_processor::plugin::TrajectoryPoints;
+using TrajectoryPoints = autoware::trajectory_modifier::plugin::TrajectoryPoints;
 
 /** @brief Applies first-order Dubins MPPI to the primary candidate trajectory. */
 class TrajectoryMppiOptimizer final
-: public autoware::trajectory_processor::plugin::TrajectoryProcessorPluginBase
+: public autoware::trajectory_modifier::plugin::TrajectoryModifierPluginBase
 {
 public:
   /** @brief Optimizes candidate zero and preserves all other candidates. */
-  autoware::trajectory_processor::plugin::ProcessingResult process(
+  autoware::trajectory_modifier::plugin::ProcessingResult process(
     TrajectoryPoints & trajectory_points,
-    autoware::trajectory_processor::TrajectoryProcessorData & data) override;
+    autoware::trajectory_modifier::TrajectoryModifierData & data) override;
 
-  /** @brief Accepts the common processor update hook. */
+  /** @brief Accepts the common modifier update hook. */
   void update_params(
-    const autoware::trajectory_processor::TrajectoryProcessorParams & params) override;
+    const autoware::trajectory_modifier::TrajectoryModifierParams & params) override;
 
   /** @brief Publishes debug trajectories from the most recent MPPI pass. */
   void publish_debug_data(const std::string & ns) const override;
@@ -67,7 +68,7 @@ public:
 protected:
   /** @brief Creates plugin parameters, publishers, and diagnostics. */
   void on_initialize(
-    const autoware::trajectory_processor::TrajectoryProcessorParams & params) override;
+    const autoware::trajectory_modifier::TrajectoryModifierParams & params) override;
 
 private:
   using MppiParams = trajectory_mppi_optimizer::Params;
@@ -79,18 +80,32 @@ private:
   /** @brief Recreates state after a parameter, route, or map change. */
   void reset_optimizer();
 
-  /** @brief Updates route-dependent boundary indexes when their inputs change. */
-  void update_route_context(const autoware::trajectory_processor::TrajectoryProcessorData & data);
+  /** @brief Logs the end of an active conditional run and clears its activation source. */
+  void deactivate_conditional_mppi(const std::string & reason);
 
-  /** @brief Creates and configures the GPU optimizer on first use. */
+  /** @brief Updates route-dependent boundary indexes when their inputs change. */
+  void update_route_context(const autoware::trajectory_modifier::TrajectoryModifierData & data);
+
+  /** @brief Creates and initializes the GPU optimizer before checking activation. */
   void ensure_optimizer();
 
-  /** @brief Publishes whether MPPI replaced the primary candidate. */
-  void publish_enabled(bool enabled) const;
+  /** @brief Cache vehicle, cost, and object-filter parameters without creating a GPU optimizer. */
+  void prepare_scene_parameters();
+
+  /** @brief Leave the primary candidate untouched and clear state from the previous MPPI pass. */
+  autoware::trajectory_modifier::plugin::ProcessingResult skip_optimization(
+    std::uint8_t level, const std::string & message, const std_msgs::msg::Header & header);
+
+  /** @brief Publishes whether an optimized MPPI trajectory replaced the primary candidate. */
+  void publish_enabled(bool applied) const;
+
+  /** @brief Appends selector status and per-object reasons to the current diagnostics. */
+  void append_selector_diagnostics();
 
   /** @brief Publishes the MPPI cost breakdown and result status. */
   void publish_cost_diagnostics(
-    const FirstOrderDubinsMppiDebug & debug, bool was_applied, const rclcpp::Time & stamp);
+    const FirstOrderDubinsMppiDebug & debug, const MppiApplicationStatus & application,
+    const rclcpp::Time & stamp);
 
   /** @brief Publishes a diagnostic for a skipped or failed MPPI pass. */
   void publish_status_diagnostic(
@@ -116,18 +131,32 @@ private:
   std::unique_ptr<trajectory_mppi_optimizer::ParamListener> param_listener_;
   MppiParams params_;
   std::unique_ptr<FirstOrderDubinsMppiInterface> optimizer_;
+  std::optional<FirstOrderDubinsMppiCostParams> cost_params_;
+  std::optional<FirstOrderDubinsMppiVehicleParams> vehicle_params_;
   std::shared_ptr<autoware::avoidance_target_detector::ExtendedRouteHandler>
     extended_route_handler_;
   autoware::avoidance_target_detector::TrackedObjectSelector object_selector_;
-  autoware_map_msgs::msg::LaneletMapBin::ConstSharedPtr current_map_;
-  std::optional<unique_identifier_msgs::msg::UUID> current_route_uuid_;
+  std::optional<autoware::avoidance_target_detector::ObjectSelectionResult<
+    autoware_perception_msgs::msg::TrackedObjects>>
+    selection_result_;
+  PreferredLaneCenterlineSelector preferred_lane_selector_;
+  double preferred_lane_max_acceleration_{0.0};
   double object_filter_margin_m_{0.0};
+  double vegetation_filter_margin_m_{0.0};
   double object_filter_prediction_extension_s_{0.0};
   autoware::avoidance_target_detector::ExtendedRouteHandler::VelocityLimitOverrides
     map_velocity_limit_overrides_;
 
   std::shared_ptr<autoware_utils_rclcpp::InterProcessPollingSubscriber<VelocityLimit>>
     velocity_limit_sub_;
+  std::shared_ptr<autoware_utils_rclcpp::InterProcessPollingSubscriber<Trajectory>>
+    mpc_predicted_trajectory_sub_;
+
+  /** Application result from the preceding primary-candidate cycle. */
+  bool previous_mppi_trajectory_applied_{false};
+  InputCollisionActivationHold input_collision_activation_hold_;
+  InputCollisionActivationSource input_collision_activation_source_{
+    InputCollisionActivationSource::none};
 
   rclcpp::Publisher<Trajectory>::SharedPtr reference_trajectory_pub_;
   rclcpp::Publisher<Trajectory>::SharedPtr nominal_control_trajectory_pub_;
@@ -135,12 +164,14 @@ private:
   rclcpp::Publisher<Trajectory>::SharedPtr nominal_trajectory_pub_;
   rclcpp::Publisher<Trajectory>::SharedPtr velocity_limit_trajectory_pub_;
   rclcpp::Publisher<MarkerArray>::SharedPtr markers_pub_;
+  rclcpp::Publisher<MarkerArray>::SharedPtr rollouts_pub_;
   rclcpp::Publisher<std_msgs::msg::Bool>::SharedPtr enabled_pub_;
   std::unique_ptr<autoware_utils_debug::DebugPublisher> debug_publisher_;
   std::unique_ptr<DiagnosticsInterface> cost_diagnostics_;
 
   std::optional<FirstOrderDubinsMppiDebug> pending_debug_;
   MarkerArray pending_markers_;
+  MarkerArray pending_rollouts_;
   std_msgs::msg::Header pending_debug_header_;
   mutable bool debug_pending_{false};
 };

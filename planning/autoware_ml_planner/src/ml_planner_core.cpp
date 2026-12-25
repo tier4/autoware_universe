@@ -30,6 +30,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <filesystem>
 #include <limits>
 #include <memory>
 #include <optional>
@@ -52,16 +53,33 @@ bool optimization_params_changed(
          lhs.weight_lateral != rhs.weight_lateral || lhs.weight_yaw != rhs.weight_yaw ||
          lhs.weight_velocity != rhs.weight_velocity ||
          lhs.weight_steering_angle != rhs.weight_steering_angle ||
-         lhs.weight_acceleration != rhs.weight_acceleration ||
+         lhs.weight_acceleration != rhs.weight_acceleration || lhs.weight_jerk != rhs.weight_jerk ||
          lhs.weight_steering_rate != rhs.weight_steering_rate ||
          lhs.terminal_weight_scale != rhs.terminal_weight_scale ||
+         lhs.goal.weight_longitudinal != rhs.goal.weight_longitudinal ||
+         lhs.goal.weight_lateral != rhs.goal.weight_lateral ||
+         lhs.goal.weight_yaw != rhs.goal.weight_yaw ||
+         lhs.goal.weight_velocity != rhs.goal.weight_velocity ||
+         lhs.goal.snap_distance_m != rhs.goal.snap_distance_m ||
+         lhs.goal.unlatch_horizon_s != rhs.goal.unlatch_horizon_s ||
+         lhs.goal.unlatch_min_speed_mps != rhs.goal.unlatch_min_speed_mps ||
          lhs.min_velocity_mps != rhs.min_velocity_mps ||
          lhs.max_velocity_mps != rhs.max_velocity_mps ||
          lhs.min_acceleration_mps2 != rhs.min_acceleration_mps2 ||
          lhs.max_acceleration_mps2 != rhs.max_acceleration_mps2 ||
+         lhs.min_jerk_mps3 != rhs.min_jerk_mps3 || lhs.max_jerk_mps3 != rhs.max_jerk_mps3 ||
          lhs.max_steering_rate_rps != rhs.max_steering_rate_rps ||
          lhs.max_lateral_acceleration_mps2 != rhs.max_lateral_acceleration_mps2 ||
-         lhs.max_sqp_iterations != rhs.max_sqp_iterations;
+         lhs.max_sqp_iterations != rhs.max_sqp_iterations ||
+         lhs.temporal_consistency.enable != rhs.temporal_consistency.enable ||
+         lhs.temporal_consistency.weight_longitudinal !=
+           rhs.temporal_consistency.weight_longitudinal ||
+         lhs.temporal_consistency.weight_lateral != rhs.temporal_consistency.weight_lateral ||
+         lhs.temporal_consistency.weight_yaw != rhs.temporal_consistency.weight_yaw ||
+         lhs.temporal_consistency.weight_velocity != rhs.temporal_consistency.weight_velocity ||
+         lhs.temporal_consistency.decay_time_constant_s !=
+           rhs.temporal_consistency.decay_time_constant_s ||
+         lhs.temporal_consistency.far_weight_ratio != rhs.temporal_consistency.far_weight_ratio;
 }
 #endif
 
@@ -124,8 +142,15 @@ MLPlannerCore::MLPlannerCore(const MLPlannerParams & params, const VehicleInfo &
   }
 }
 
+void MLPlannerCore::resolve_model_paths()
+{
+  const std::filesystem::path base_dir(params_.base_model_directory);
+  params_.model_path = (base_dir / params_.onnx_model_filename).string();
+}
+
 void MLPlannerCore::load_model()
 {
+  resolve_model_paths();
   ml_planner_inference_.reset();
   if (params_.backend == "tensorrt") {
     ml_planner_inference_ = std::make_unique<SingleStepInference>(
@@ -190,8 +215,7 @@ void MLPlannerCore::update_params(const MLPlannerParams & params)
 void MLPlannerCore::set_map(const std::shared_ptr<const lanelet::LaneletMap> & lanelet_map_ptr)
 {
   lanelet_map_ptr_ = lanelet_map_ptr;
-  lane_segment_context_ = std::make_unique<preprocess::LaneSegmentContext>(
-    lanelet_map_ptr, params_.line_string_max_step_m);
+  lane_segment_context_ = std::make_unique<preprocess::LaneSegmentContext>(lanelet_map_ptr);
   if (road_border_avoidance_ && lanelet_map_ptr) {
     road_border_avoidance_->set_map(*lanelet_map_ptr);
   }
@@ -203,6 +227,7 @@ MLPlannerCore::BufferUpdateResult MLPlannerCore::update_buffer(
   const std::vector<std::shared_ptr<const autoware_perception_msgs::msg::TrafficLightGroupArray>> &
     traffic_signals,
   const std::vector<std::shared_ptr<const TurnIndicatorsReport>> & turn_indicators,
+  const std::vector<std::shared_ptr<const SteeringReport>> & steering_reports,
   const LaneletRoute::ConstSharedPtr & route_ptr)
 {
   if (route_ptr) {
@@ -211,6 +236,11 @@ MLPlannerCore::BufferUpdateResult MLPlannerCore::update_buffer(
   for (const auto & msg : ego_kinematic_states) {
     if (msg) {
       ego_history_.push_back(*msg);
+    }
+  }
+  for (const auto & msg : steering_reports) {
+    if (msg) {
+      steering_history_.push_back(*msg);
     }
   }
   for (const auto & msg : turn_indicators) {
@@ -242,6 +272,9 @@ MLPlannerCore::BufferUpdateResult MLPlannerCore::update_buffer(
   if (turn_indicators_history_.empty()) {
     missing_inputs.emplace_back("turn indicators");
   }
+  if (steering_history_.empty()) {
+    missing_inputs.emplace_back("steering status");
+  }
   if (!missing_inputs.empty()) {
     std::string error{"Missing required input: "};
     for (size_t index = 0; index < missing_inputs.size(); ++index) {
@@ -256,6 +289,7 @@ MLPlannerCore::BufferUpdateResult MLPlannerCore::update_buffer(
   return preprocess::FrameInputs{
     frame_time(),
     preprocess::MessageView<nav_msgs::msg::Odometry>{ego_history_.msgs()},
+    preprocess::MessageView<SteeringReport>{steering_history_.msgs()},
     preprocess::MessageView<autoware_vehicle_msgs::msg::TurnIndicatorsReport>{
       turn_indicators_history_.msgs()},
     preprocess::MessageView<autoware_perception_msgs::msg::TrackedObjects>{objects_history_.msgs()},
@@ -324,7 +358,8 @@ InferenceResult MLPlannerCore::run_inference(const TensorMap & input_data_map)
 
 PlannerOutput MLPlannerCore::create_planner_output(
   const InferenceOutput & inference_output, const rclcpp::Time & timestamp,
-  const UUID & generator_uuid, const double current_steering_angle_rad)
+  const UUID & generator_uuid, const double current_steering_angle_rad,
+  const double current_acceleration_mps2)
 {
   // Derive the frame state from the raw message buffers
   const Odometry & kinematic_state = ego_history_.back();
@@ -370,21 +405,36 @@ PlannerOutput MLPlannerCore::create_planner_output(
       trajectory = std::move(avoidance_result.trajectory);
     }
 
+    // A candidate whose optimization failed is dropped entirely rather than falling back to
+    // the raw model output (see PlannerOutput::trajectory).
+    bool optimization_failed = false;
+
 #ifdef AUTOWARE_ML_PLANNER_USE_ACADOS
     if (trajectory_optimizer_) {
+      std::optional<geometry_msgs::msg::Pose> goal_pose;
+      if (route_ptr_) {
+        goal_pose = route_ptr_->goal_pose;
+      }
       auto optimization_result = trajectory_optimizer_->optimize(
-        trajectory, kinematic_state, current_steering_angle_rad, static_cast<size_t>(i));
+        trajectory, kinematic_state, current_steering_angle_rad, current_acceleration_mps2,
+        static_cast<size_t>(i), goal_pose);
       if (i == 0) {
         output.optimization_debug.attempted = true;
         output.optimization_debug.optimized = optimization_result.optimized;
         output.optimization_debug.solver_status = optimization_result.solver_status;
         output.optimization_debug.solve_time_ms = optimization_result.solve_time_ms;
       }
+      optimization_failed = !optimization_result.optimized;
       trajectory = std::move(optimization_result.trajectory);
     }
 #else
     (void)current_steering_angle_rad;
+    (void)current_acceleration_mps2;
 #endif
+
+    if (optimization_failed) {
+      continue;
+    }
 
     if (params_.stop_point_fixing.enable) {
       if (i == 0) {
@@ -421,6 +471,8 @@ PlannerOutput MLPlannerCore::create_planner_output(
 
     if (i == 0) {
       // Publish the first trajectory's command on the standalone turn indicator topic.
+      turn_indicators_command.command = turn_indicator_hold_.apply(
+        turn_indicators_command.command, timestamp, params_.turn_indicator_hold_duration_sec);
       output.turn_indicators_command = turn_indicators_command;
     }
 
@@ -462,12 +514,16 @@ autoware_perception_msgs::msg::TrafficLightGroup MLPlannerCore::get_first_traffi
   const double center_x = pose_center.position.x;
   const double center_y = pose_center.position.y;
   const double center_z = pose_center.position.z;
+  const double center_yaw = utils::yaw_from_quaternion(pose_center.orientation);
 
   const auto traffic_light_id_map = preprocess::create_traffic_signal_map(
     traffic_signals_history_.msgs(), frame_time(), params_.traffic_light_group_msg_timeout_seconds);
 
+  const Eigen::Matrix4d map_to_ego_transform = utils::inverse(utils::pose_to_matrix4d(pose_center));
+
   return lane_segment_context_->get_first_traffic_light_on_route(
-    *route_ptr_, center_x, center_y, center_z, traffic_light_id_map);
+    *route_ptr_, map_to_ego_transform, center_x, center_y, center_z, center_yaw,
+    traffic_light_id_map);
 }
 
 int64_t MLPlannerCore::count_valid_elements(
@@ -478,10 +534,10 @@ int64_t MLPlannerCore::count_valid_elements(
   if (data_key == "lanes") {
     return postprocess::count_valid_elements(
       input_data_map.at("lanes"), LANES_SHAPE[1], LANES_SHAPE[2], LANES_SHAPE[3], batch_idx);
-  } else if (data_key == "route_lanes") {
+  } else if (data_key == "route_waypoints") {
     return postprocess::count_valid_elements(
-      input_data_map.at("route_lanes"), ROUTE_LANES_SHAPE[1], ROUTE_LANES_SHAPE[2],
-      ROUTE_LANES_SHAPE[3], batch_idx);
+      input_data_map.at("route_waypoints"), ROUTE_WAYPOINTS_SHAPE[1], 1, ROUTE_WAYPOINTS_SHAPE[2],
+      batch_idx);
   } else if (data_key == "intersection_area") {
     return postprocess::count_valid_elements(
       input_data_map.at("intersection_area"), INTERSECTION_AREA_SHAPE[1],

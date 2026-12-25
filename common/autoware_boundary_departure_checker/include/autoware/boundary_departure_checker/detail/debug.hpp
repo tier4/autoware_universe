@@ -17,6 +17,7 @@
 
 #include "autoware/boundary_departure_checker/detail/footprints_generator.hpp"
 #include "autoware/boundary_departure_checker/detail/hysteresis_logic.hpp"
+#include "autoware/boundary_departure_checker/detail/type_alias.hpp"
 
 #include <visualization_msgs/msg/marker_array.hpp>
 
@@ -26,14 +27,30 @@ using visualization_msgs::msg::Marker;
 using visualization_msgs::msg::MarkerArray;
 
 /**
- * @brief Create debug markers for boundary departure.
- * @param[in] departure_data data about the departure check
+ * @brief Create a marker that shows the footprints that the alignment to the ego pose changes.
+ * @param[in] aligned_footprints footprints after the alignment
+ * @param[in] aligned_count number of leading footprints that the alignment changes
  * @param[in] curr_time current time
  * @param[in] base_link_z z-coordinate of the base_link
  * @return array of markers for visualization
  */
+MarkerArray create_pose_alignment_markers(
+  const footprints::Footprints & aligned_footprints, const size_t aligned_count,
+  const builtin_interfaces::msg::Time & curr_time, const double base_link_z);
+
+/**
+ * @brief Create debug markers for boundary departure.
+ * @param[in] hysteresis_state hysteresis state that holds the critical departures
+ * @param[in] footprints original footprints along the trajectory
+ * @param[in] low_boundary_footprints footprints with the low boundary offset along the trajectory
+ * @param[in] aligned_count number of leading footprints that the ego pose alignment changes
+ * @param[in] ego_state current ego dynamic state
+ * @param[in] enable_developer_marker true to add the developer markers, such as both footprints
+ * @return array of markers for visualization
+ */
 MarkerArray create_debug_markers(
   const HysteresisState & hysteresis_state, const footprints::Footprints & footprints,
+  const footprints::Footprints & low_boundary_footprints, const size_t aligned_count,
   const EgoDynamicState & ego_state, const bool enable_developer_marker);
 }  // namespace autoware::boundary_departure_checker::debug
 

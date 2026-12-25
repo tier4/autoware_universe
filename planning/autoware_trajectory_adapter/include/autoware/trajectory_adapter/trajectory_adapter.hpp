@@ -30,6 +30,9 @@ using autoware_internal_planning_msgs::msg::ScoredCandidateTrajectories;
 using autoware_planning_msgs::msg::Trajectory;
 using autoware_vehicle_msgs::msg::TurnIndicatorsCommand;
 
+/// Name reported when the selected trajectory's generator id is missing from generator_info.
+inline constexpr char missing_generator_name[] = "NOT FOUND";
+
 /**
  * @brief Output of TrajectoryAdapter: the highest-scored trajectory and its turn indicators.
  */

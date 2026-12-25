@@ -15,7 +15,7 @@
 #ifndef PLANNING__AUTOWARE_MINIMUM_RULE_BASED_PLANNER__PLUGINS__OBSTACLE_STOP_HPP_
 #define PLANNING__AUTOWARE_MINIMUM_RULE_BASED_PLANNER__PLUGINS__OBSTACLE_STOP_HPP_
 
-#include "autoware/trajectory_processor/trajectory_modifier_utils/obstacle_stop_utils.hpp"
+#include "autoware/trajectory_modifier/trajectory_modifier_utils/obstacle_stop_utils.hpp"
 #include "plugin_interface.hpp"
 
 #include <rclcpp/rclcpp.hpp>
@@ -35,15 +35,15 @@ using autoware_internal_planning_msgs::msg::SafetyFactor;
 using autoware_internal_planning_msgs::msg::SafetyFactorArray;
 using autoware_planning_msgs::msg::TrajectoryPoint;
 using autoware_utils_geometry::Polygon2d;
-using trajectory_processor::utils::obstacle_stop::CollisionPoint;
-using trajectory_processor::utils::obstacle_stop::DebugData;
-using trajectory_processor::utils::obstacle_stop::LateralMarginMap;
-using trajectory_processor::utils::obstacle_stop::ObjectDecelMap;
-using trajectory_processor::utils::obstacle_stop::ObjectType;
+using trajectory_modifier::utils::obstacle_stop::CollisionPoint;
+using trajectory_modifier::utils::obstacle_stop::DebugData;
+using trajectory_modifier::utils::obstacle_stop::LateralMarginMap;
+using trajectory_modifier::utils::obstacle_stop::ObjectDecelMap;
+using trajectory_modifier::utils::obstacle_stop::ObjectType;
 using visualization_msgs::msg::Marker;
 using visualization_msgs::msg::MarkerArray;
 using TrajectoryPoints = std::vector<TrajectoryPoint>;
-using trajectory_processor::utils::obstacle_stop::PointCloud2;
+using trajectory_modifier::utils::obstacle_stop::PointCloud2;
 
 class ObstacleStop : public PluginInterface
 {
@@ -59,8 +59,8 @@ public:
     {
       const auto & p = params_.objects;
       object_filter_->set_params(
-        p.target_objects.bbox, p.target_objects.polygon, p.stopped_velocity_th,
-        p.max_lateral_velocity_th, p.safety_buffer);
+        p.target_objects.bbox, p.target_objects.polygon, p.stopped_velocity_th, p.safety_buffer,
+        p.low_velocity_th);
       pointcloud_filter_->set_params(p.target_objects.pointcloud);
     }
 
@@ -89,9 +89,9 @@ private:
 
   DebugData debug_data_;
 
-  std::unique_ptr<trajectory_processor::utils::obstacle_stop::PointCloudFilter> pointcloud_filter_;
+  std::unique_ptr<trajectory_modifier::utils::obstacle_stop::PointCloudFilter> pointcloud_filter_;
 
-  std::unique_ptr<trajectory_processor::utils::obstacle_stop::ObjectFilter> object_filter_;
+  std::unique_ptr<trajectory_modifier::utils::obstacle_stop::ObjectFilter> object_filter_;
 
   ObjectDecelMap object_decel_map_;
   LateralMarginMap lateral_margin_map_;
@@ -115,19 +115,20 @@ private:
 
   void update_lateral_margin_map()
   {
-    const auto & p = params_.objects.lateral_margin;
+    const auto & normal = params_.objects.lateral_margin;
+    const auto & low = params_.objects.low_velocity_lateral_margin;
     lateral_margin_map_ = {
-      {ObjectType::CAR, p.car},
-      {ObjectType::TRUCK, p.truck},
-      {ObjectType::BUS, p.bus},
-      {ObjectType::TRAILER, p.trailer},
-      {ObjectType::MOTORCYCLE, p.motorcycle},
-      {ObjectType::BICYCLE, p.bicycle},
-      {ObjectType::PEDESTRIAN, p.pedestrian},
-      {ObjectType::HAZARD, p.hazard},
-      {ObjectType::STRUCTURE, p.structure},
-      {ObjectType::VEGETATION, p.vegetation},
-      {ObjectType::UNKNOWN, p.unknown}};
+      {ObjectType::CAR, {normal.car, low.car}},
+      {ObjectType::TRUCK, {normal.truck, low.truck}},
+      {ObjectType::BUS, {normal.bus, low.bus}},
+      {ObjectType::TRAILER, {normal.trailer, low.trailer}},
+      {ObjectType::MOTORCYCLE, {normal.motorcycle, low.motorcycle}},
+      {ObjectType::BICYCLE, {normal.bicycle, low.bicycle}},
+      {ObjectType::PEDESTRIAN, {normal.pedestrian, low.pedestrian}},
+      {ObjectType::HAZARD, {normal.hazard, low.hazard}},
+      {ObjectType::STRUCTURE, {normal.structure, low.structure}},
+      {ObjectType::VEGETATION, {normal.vegetation, low.vegetation}},
+      {ObjectType::UNKNOWN, {normal.unknown, low.unknown}}};
   }
 
   bool is_obstacle_detected(const TrajectoryPoints & traj_points, const ModifierData & data);

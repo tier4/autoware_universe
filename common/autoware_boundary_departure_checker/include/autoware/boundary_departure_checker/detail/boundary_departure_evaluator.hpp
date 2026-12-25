@@ -48,11 +48,14 @@ public:
    * @brief Evaluate boundary departure along a predicted trajectory.
    * @param[in] predicted_traj predicted trajectory
    * @param[in] footprints_sides side segments of footprints along trajectory
+   * @param[in] low_boundary_footprints_sides side segments of the low boundary footprints along
+   * trajectory, with the same size as footprints_sides
    * @param[in] ego_state current ego dynamic state
    * @return evaluated critical point pairs if successful
    */
   [[nodiscard]] std::optional<Side<std::optional<DeparturePointPair>>> evaluate(
     const TrajectoryPoints & predicted_traj, const FootprintSideSegmentsArray & footprints_sides,
+    const FootprintSideSegmentsArray & low_boundary_footprints_sides,
     const EgoDynamicState & ego_state) const;
 
   /**

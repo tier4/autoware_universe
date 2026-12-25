@@ -15,8 +15,8 @@
 #include "obstacle_stop.hpp"
 
 #include <autoware/planning_factor_interface/planning_factor_interface.hpp>
-#include <autoware/trajectory_processor/trajectory_modifier_utils/obstacle_stop_utils.hpp>
-#include <autoware/trajectory_processor/trajectory_modifier_utils/utils.hpp>
+#include <autoware/trajectory_modifier/trajectory_modifier_utils/obstacle_stop_utils.hpp>
+#include <autoware/trajectory_modifier/trajectory_modifier_utils/utils.hpp>
 #include <autoware_utils/ros/marker_helper.hpp>
 #include <autoware_utils/transform/transforms.hpp>
 #include <autoware_utils_geometry/geometry.hpp>
@@ -33,16 +33,16 @@
 
 namespace autoware::minimum_rule_based_planner::plugin
 {
-using autoware::trajectory_processor::utils::clamp_stop_point_arc_length;
-using autoware::trajectory_processor::utils::insert_stop_point;
-using autoware::trajectory_processor::utils::replace_trajectory_with_stop_point;
-using autoware::trajectory_processor::utils::obstacle_stop::build_trajectory_footprint_index;
-using autoware::trajectory_processor::utils::obstacle_stop::get_nearest_object_collision;
-using autoware::trajectory_processor::utils::obstacle_stop::get_nearest_pcd_collision;
-using autoware::trajectory_processor::utils::obstacle_stop::LateralMarginMap;
-using autoware::trajectory_processor::utils::obstacle_stop::ObjectType;
-using autoware::trajectory_processor::utils::obstacle_stop::PointCloud;
-using autoware::trajectory_processor::utils::obstacle_stop::TargetObject;
+using autoware::trajectory_modifier::utils::clamp_stop_point_arc_length;
+using autoware::trajectory_modifier::utils::insert_stop_point;
+using autoware::trajectory_modifier::utils::replace_trajectory_with_stop_point;
+using autoware::trajectory_modifier::utils::obstacle_stop::build_trajectory_footprint_index;
+using autoware::trajectory_modifier::utils::obstacle_stop::get_nearest_object_collision;
+using autoware::trajectory_modifier::utils::obstacle_stop::get_nearest_pcd_collision;
+using autoware::trajectory_modifier::utils::obstacle_stop::LateralMarginMap;
+using autoware::trajectory_modifier::utils::obstacle_stop::ObjectType;
+using autoware::trajectory_modifier::utils::obstacle_stop::PointCloud;
+using autoware::trajectory_modifier::utils::obstacle_stop::TargetObject;
 
 void ObstacleStop::on_initialize(const MinimumRuleBasedPlannerParams & params)
 {
@@ -53,13 +53,13 @@ void ObstacleStop::on_initialize(const MinimumRuleBasedPlannerParams & params)
       get_node_ptr(), "backup_planner_obstacle_stop");
 
   pointcloud_filter_ =
-    std::make_unique<trajectory_processor::utils::obstacle_stop::PointCloudFilter>(
+    std::make_unique<trajectory_modifier::utils::obstacle_stop::PointCloudFilter>(
       params_.objects.target_objects.pointcloud);
 
-  object_filter_ = std::make_unique<trajectory_processor::utils::obstacle_stop::ObjectFilter>(
+  object_filter_ = std::make_unique<trajectory_modifier::utils::obstacle_stop::ObjectFilter>(
     params_.objects.target_objects.bbox, params_.objects.target_objects.polygon,
-    params_.objects.stopped_velocity_th, params_.objects.max_lateral_velocity_th,
-    params_.objects.safety_buffer);
+    params_.objects.stopped_velocity_th, params_.objects.safety_buffer,
+    params_.objects.low_velocity_th);
 
   pub_filtered_pointcloud_ =
     get_node_ptr()->create_publisher<PointCloud2>("~/obstacle_stop/debug/filtered_points", 1);
@@ -199,22 +199,17 @@ std::optional<CollisionPoint> ObstacleStop::check_predicted_objects(
   }
 
   object_filter_->filter_by_target_area(
-    debug_data_.target_objects, traj_points, context_->vehicle_info, debug_data_.trajectory_shape,
-    lateral_margin_map_);
+    debug_data_.target_objects, context_->vehicle_info, debug_data_.trajectory_shape,
+    lateral_margin_map_, object_decel_map_);
 
   auto collision_point = get_nearest_object_collision(
-    debug_data_.target_objects, traj_points, context_->vehicle_info, object_decel_map_,
-    params_.rss_params.ego_decel, params_.delay_response_time, params_.stop_margin,
-    params_.rss_params.safety_margin, params_.objects.stopped_velocity_th,
-    params_.rss_params.lookahead_horizon, params_.rss_params.enable);
+    debug_data_.target_objects, traj_points, params_.rss_params.ego_decel,
+    params_.delay_response_time, params_.stop_margin, params_.rss_params.safety_margin,
+    params_.rss_params.enable);
 
   if (collision_point) {
-    auto it = std::find_if(
-      debug_data_.target_objects.begin(), debug_data_.target_objects.end(),
-      [&](const TargetObject & object) { return !object.is_safe; });
-    if (it != debug_data_.target_objects.end()) {
-      debug_data_.colliding_object = it->object;
-    }
+    debug_data_.colliding_object =
+      debug_data_.target_objects[collision_point->target_source_index].object;
   }
 
   return collision_point;
@@ -276,13 +271,19 @@ std::optional<CollisionPoint> ObstacleStop::check_pointcloud(
   }
 
   if (data.predicted_objects_ptr && !data.predicted_objects_ptr->objects.empty()) {
+    const auto cloud_stamp = rclcpp::Time(pointcloud->header.stamp, get_clock()->get_clock_type());
+    const auto objects_stamp =
+      rclcpp::Time(data.predicted_objects_ptr->header.stamp, cloud_stamp.get_clock_type());
+    const auto dt = objects_stamp.nanoseconds() == 0
+                      ? 0.0
+                      : std::min((cloud_stamp - objects_stamp).seconds(), params_.off_time_buffer);
     pointcloud_filter_->filter_pointcloud_by_object(
-      filtered_pointcloud, *data.predicted_objects_ptr);
+      filtered_pointcloud, *data.predicted_objects_ptr, dt, params_.objects.stopped_velocity_th);
   }
 
   return get_nearest_pcd_collision(
     debug_data_.trajectory_shape, filtered_pointcloud, lateral_margin_map_,
-    debug_data_.target_pcd_points);
+    params_.objects.low_velocity_th, debug_data_.target_pcd_points);
 }
 
 void ObstacleStop::update_collision_points_buffer(

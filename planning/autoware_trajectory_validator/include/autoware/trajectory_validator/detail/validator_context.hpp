@@ -15,6 +15,8 @@
 #ifndef AUTOWARE__TRAJECTORY_VALIDATOR__DETAIL__VALIDATOR_CONTEXT_HPP_
 #define AUTOWARE__TRAJECTORY_VALIDATOR__DETAIL__VALIDATOR_CONTEXT_HPP_
 
+#include "autoware/trajectory_validator/detail/uuid_hash.hpp"
+
 #include <autoware_perception_msgs/msg/predicted_objects.hpp>
 #include <autoware_perception_msgs/msg/traffic_light_group_array.hpp>
 #include <autoware_planning_msgs/msg/lanelet_route.hpp>
@@ -24,7 +26,12 @@
 
 #include <lanelet2_core/LaneletMap.h>
 
+#include <array>
+#include <cstdint>
 #include <memory>
+#include <optional>
+#include <string>
+#include <unordered_map>
 
 namespace autoware::trajectory_validator
 {
@@ -40,7 +47,30 @@ struct ValidatorContext
   autoware_perception_msgs::msg::TrafficLightGroupArray::ConstSharedPtr traffic_light_signals;
   autoware_planning_msgs::msg::LaneletRoute::ConstSharedPtr route;
   sensor_msgs::msg::PointCloud2::ConstSharedPtr segmented_pointcloud;
+  // Source prefix of the last published trajectory, up to the first '_'. Unset until the first
+  // trajectory is published. TrajectorySelectorNode fills this; the switch check skips when it is
+  // unset.
+  std::optional<std::string> previous_selected_generator_name;
+  // Generator id to full generator name for this validation cycle. Filled once from generator_info.
+  // The switch check needs this map and the selector-filled previous source; if either is missing
+  // the check skips.
+  std::unordered_map<std::array<uint8_t, 16>, std::string, UuidHash> generator_names;
 };
+
+/**
+ * @brief Source identity used for switch checks: the generator name up to the first '_'.
+ *
+ * `SafetyPlanner_Normal` and `SafetyPlanner_Cautious` both become `SafetyPlanner`. A name with no
+ * '_' is returned unchanged.
+ */
+inline std::string generator_source_name(const std::string & generator_name)
+{
+  const auto separator = generator_name.find('_');
+  if (separator == std::string::npos) {
+    return generator_name;
+  }
+  return generator_name.substr(0, separator);
+}
 
 using FilterContext = ValidatorContext;
 }  // namespace autoware::trajectory_validator

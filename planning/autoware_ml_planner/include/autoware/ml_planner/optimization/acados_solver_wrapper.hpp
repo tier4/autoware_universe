@@ -20,6 +20,7 @@
 #include <array>
 #include <cstddef>
 #include <memory>
+#include <optional>
 
 namespace autoware::ml_planner::optimization
 {
@@ -27,9 +28,20 @@ namespace autoware::ml_planner::optimization
 // OCP dimensions. Must match scripts/generate_solver.py (static_asserts in the .cpp
 // verify them against the generated code).
 constexpr size_t opt_horizon = 80;  // = OUTPUT_T model output steps
-constexpr size_t opt_nx = 5;        // x, y, yaw, velocity, steering angle
-constexpr size_t opt_nu = 2;        // acceleration, steering rate
+constexpr size_t opt_nx = 6;        // x, y, yaw, velocity, steering angle, acceleration
+constexpr size_t opt_nu = 2;        // jerk, steering rate
 constexpr double opt_dt_s = 0.1;    // = PREDICTION_TIME_STEP_S
+
+constexpr size_t kX = 0;
+constexpr size_t kY = 1;
+constexpr size_t kPsi = 2;
+constexpr size_t kV = 3;
+constexpr size_t kDelta = 4;
+constexpr size_t kA = 5;
+constexpr size_t kJerk = 0;
+constexpr size_t kDeltaRate = 1;
+constexpr size_t kYJerk = opt_nx + kJerk;
+constexpr size_t kYDeltaRate = opt_nx + kDeltaRate;
 
 /// Per-stage tracking reference (positions in the solver's local frame).
 /// Only pose is tracked: the model outputs positions and headings only, so no velocity
@@ -40,6 +52,29 @@ struct StageReference
   double x{0.0};
   double y{0.0};
   double yaw{0.0};
+};
+
+struct GoalTerminalReference
+{
+  double x{0.0};
+  double y{0.0};
+  double yaw{0.0};
+  double velocity{0.0};
+};
+
+/**
+ * @brief Per-stage reference for the temporal consistency term (solver's local frame).
+ *
+ * This is where the previous cycle's plan said the vehicle would be at this stage's absolute
+ * time. Unlike the model output it carries a velocity, because it comes from a solved
+ * trajectory rather than from the pose-only model output.
+ */
+struct StageTemporalReference
+{
+  double x{0.0};
+  double y{0.0};
+  double yaw{0.0};
+  double velocity{0.0};
 };
 
 struct SolverSolution
@@ -57,8 +92,9 @@ struct SolverSolution
  * @brief Thin RAII wrapper around the generated acados OCP solver.
  *
  * Owns the solver capsule and hides the generated C headers (pimpl), so this header
- * stays usable without the code-generated sources. Weights and bounds are written into
- * the solver once at construction.
+ * stays usable without the code-generated sources. Bounds are written into the solver once
+ * at construction; the cost weights and references are written per solve, because both
+ * depend on the per-stage reference heading and on the temporal consistency term.
  */
 class AcadosSolverWrapper
 {
@@ -75,14 +111,22 @@ public:
   /**
    * @brief Solve the OCP.
    *
-   * @param initial_state Stage-0 state (equality constrained): x, y, yaw, v, delta.
+   * @param initial_state Stage-0 state (equality constrained): x, y, yaw, v, delta, a.
    * @param references Tracking references for stages 1..N; the last entry doubles as the
    *                   terminal reference. Positions must share the frame of initial_state.
+   * @param goal_terminal_reference Extra terminal penalty pulling the end state to the goal.
+   * @param temporal_references Previous plan resampled onto stages 1..N, or nullptr to run
+   *                            without the temporal consistency term. Same frame as
+   *                            initial_state. Yaw must be on the same branch as the
+   *                            corresponding entry of `references`.
    * @param warm_start Previous solution in the same frame, or nullptr for a cold start.
    */
   SolverSolution solve(
     const std::array<double, opt_nx> & initial_state,
-    const std::array<StageReference, opt_horizon> & references, const SolverSolution * warm_start);
+    const std::array<StageReference, opt_horizon> & references,
+    const std::optional<GoalTerminalReference> & goal_terminal_reference,
+    const std::array<StageTemporalReference, opt_horizon> * temporal_references,
+    const SolverSolution * warm_start);
 
 private:
   struct Impl;

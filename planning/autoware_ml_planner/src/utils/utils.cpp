@@ -18,6 +18,7 @@
 #include <cmath>
 #include <iostream>
 #include <limits>
+#include <stdexcept>
 #include <string>
 #include <unordered_map>
 #include <utility>
@@ -79,6 +80,12 @@ Eigen::Matrix4d pose_to_matrix4d(const geometry_msgs::msg::Pose & pose)
   pose_matrix.block<3, 1>(0, 3) = t;
 
   return pose_matrix;
+}
+
+double yaw_from_quaternion(const geometry_msgs::msg::Quaternion & quaternion)
+{
+  const auto & q = quaternion;
+  return std::atan2(2.0 * (q.w * q.z + q.x * q.y), 1.0 - 2.0 * (q.y * q.y + q.z * q.z));
 }
 
 std::pair<float, float> rotation_matrix_to_cos_sin(const Eigen::Matrix3d & rotation_matrix)

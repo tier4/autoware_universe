@@ -39,12 +39,14 @@
 #include <autoware_planning_msgs/msg/trajectory.hpp>
 #include <autoware_vehicle_msgs/msg/steering_report.hpp>
 #include <autoware_vehicle_msgs/msg/turn_indicators_command.hpp>
+#include <geometry_msgs/msg/accel_with_covariance_stamped.hpp>
 #include <std_msgs/msg/float64.hpp>
 #include <std_msgs/msg/int32.hpp>
 #include <std_srvs/srv/set_bool.hpp>
 #include <visualization_msgs/msg/marker_array.hpp>
 
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -127,13 +129,24 @@ private:
   void set_up_params();
 
   /**
-   * @brief Load TensorRT model and normalization statistics.
+   * @brief Load TensorRT model from model.base_model_directory and the ONNX filename.
    *
-   * Updates the normalization_map_ and ml_planner_inference_ member variables.
+   * On failure, stores the exception text in model_load_error_ and publishes it on
+   * inference_status before rethrowing.
    *
    * @throws std::runtime_error if the model path is invalid or engine setup fails.
    */
   void load_model();
+
+  /**
+   * @brief Add model path and backend key-values to inference_status.
+   */
+  void fill_model_key_values();
+
+  /**
+   * @brief Clear inference_status, refill model key-values, set level/message, and publish.
+   */
+  void publish_inference_status(int8_t level, const std::string & message = "");
 
   /**
    * @brief Timer callback for periodic processing and publishing.
@@ -177,7 +190,8 @@ private:
   /**
    * @brief Callback for the start service. While enabled, the ego velocity entries of
    * the model input (ego_agent_past) are overwritten with 1 m/s so the model plans as if
-   * the vehicle were already moving.
+   * the vehicle were already moving. The override ends automatically once the measured ego
+   * velocity reaches that value.
    */
   void on_start_service(
     const std_srvs::srv::SetBool::Request::SharedPtr request,
@@ -217,9 +231,15 @@ private:
   // Stop point fixing debug topic (published when the fixing is enabled)
   rclcpp::Publisher<Trajectory>::SharedPtr pub_pre_stop_fixing_trajectory_{nullptr};
 
-  // Start service: while enabled, ego velocity in the model input is overwritten (1 m/s)
+  // Start service: while enabled, ego velocity in the model input is overwritten (1 m/s).
+  // Cleared automatically once the measured ego velocity reaches that value.
   rclcpp::Service<std_srvs::srv::SetBool>::SharedPtr srv_start_{nullptr};
   bool start_velocity_override_enabled_{false};
+
+  // Rewrite tracked objects whose class the model does not support into PEDESTRIAN, at the node
+  // boundary. Kept here rather than in MLPlannerParams so that the preprocessing pipeline, which
+  // is shared with offline training-data generation, stays untouched.
+  bool remap_unsupported_objects_to_pedestrian_{false};
   mutable std::shared_ptr<autoware_utils::TimeKeeper> time_keeper_{nullptr};
 
   template <typename MessageT>
@@ -236,7 +256,9 @@ private:
     sub_traffic_signals_{this, "~/input/traffic_signals", rclcpp::QoS{10}};
   BufferingPollingSubscriber<TurnIndicatorsReport> sub_turn_indicators_{
     this, "~/input/turn_indicators"};
-  NewestPollingSubscriber<SteeringReport> sub_steering_{this, "~/input/steering_status"};
+  BufferingPollingSubscriber<SteeringReport> sub_steering_{this, "~/input/steering_status"};
+  NewestPollingSubscriber<geometry_msgs::msg::AccelWithCovarianceStamped> sub_acceleration_{
+    this, "~/input/acceleration"};
   NewestPollingSubscriber<LaneletRoute> route_subscriber_{
     this, "~/input/route", rclcpp::QoS{1}.transient_local()};
   NewestPollingSubscriber<LaneletMapBin> vector_map_subscriber_{
@@ -246,6 +268,7 @@ private:
   VehicleInfo vehicle_info_;
 
   std::unique_ptr<DiagnosticsInterface> diagnostics_inference_;
+  std::optional<std::string> model_load_error_;
   std::shared_ptr<const lanelet::LaneletMap> lanelet_map_ptr_{nullptr};
 
   std::unique_ptr<autoware_utils_system::StopWatch<std::chrono::milliseconds>> stop_watch_ptr_;

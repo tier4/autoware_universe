@@ -1,0 +1,46 @@
+<class_libraries>
+  <library path="autoware_safety_planner_constraint_plugins">
+    <class type="autoware::safety_planner::VehicleKinematicsConstraintGenerator"
+           base_class_type="autoware::safety_planner::ConstraintGeneratorInterface">
+      <description>Emits the ScalarBound constraints of the vehicle kinematics</description>
+    </class>
+    <class type="autoware::safety_planner::ExternalVelocityLimitConstraintGenerator"
+           base_class_type="autoware::safety_planner::ConstraintGeneratorInterface">
+      <description>Emits the speed bound given from outside: a global bound, plus a zone from the braking distance onwards while the limit is below the current speed</description>
+    </class>
+    <class type="autoware::safety_planner::experimental::LaneletSpeedLimitConstraintGenerator"
+           base_class_type="autoware::safety_planner::ConstraintGeneratorInterface">
+      <description>Emits the speed limit of the map as one zone per lanelet of the lane sequence on the route</description>
+    </class>
+    <class type="autoware::safety_planner::LaneFollowingDrivableAreaConstraintGenerator"
+           base_class_type="autoware::safety_planner::ConstraintGeneratorInterface">
+      <description>Builds the drivable area from the lane bounds of the lanelets on the route</description>
+    </class>
+    <class type="autoware::safety_planner::experimental::MapBasedStopConstraintGenerator"
+           base_class_type="autoware::safety_planner::ConstraintGeneratorInterface">
+      <description>Emits the stop point of the mandatory targets (stop line, walkway) and the one of the possibility targets (crosswalk, traffic light, intersection, private area, road shoulder)</description>
+    </class>
+    <class type="autoware::safety_planner::experimental::ObstacleStopConstraintGenerator"
+           base_class_type="autoware::safety_planner::ConstraintGeneratorInterface">
+      <description>The obstacle_stop of autoware_minimum_rule_based_planner, emitting its stop point as a Gate</description>
+    </class>
+    <class type="autoware::safety_planner::experimental::ObstacleSlowDownConstraintGenerator"
+           base_class_type="autoware::safety_planner::ConstraintGeneratorInterface">
+      <description>The obstacle_slow_down of motion_velocity_planner, emitting one SpeedLimitZone per obstacle the ego passes close by</description>
+    </class>
+    <class type="autoware::safety_planner::experimental::SurroundObstacleStopConstraintGenerator"
+           base_class_type="autoware::safety_planner::ConstraintGeneratorInterface">
+      <description>The surround_obstacle_stop of autoware_minimum_rule_based_planner, emitting a Gate at the ego front while an object is too close and the ego is stopped</description>
+    </class>
+  </library>
+  <library path="autoware_safety_planner_trajectory_planner_plugins">
+    <class type="autoware::safety_planner::experimental::FrenetSamplingBasedPlanner"
+           base_class_type="autoware::safety_planner::TrajectoryPlannerInterface">
+      <description>Samples terminal states in Frenet coordinates and joins them with quintic polynomials, then takes the cheapest candidate that passes the projected views of the constraint IR</description>
+    </class>
+    <class type="autoware::safety_planner::experimental::ReferencePathFollowingPlanner"
+           base_class_type="autoware::safety_planner::TrajectoryPlannerInterface">
+      <description>Follows the reference_path as it is and plans only the velocity, with a QP under the speed bounds, the lateral acceleration, the steer rate, the stop bars and the goal</description>
+    </class>
+  </library>
+</class_libraries>

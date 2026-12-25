@@ -38,6 +38,7 @@
 #include <autoware_perception_msgs/msg/traffic_light_group.hpp>
 #include <autoware_planning_msgs/msg/lanelet_route.hpp>
 #include <autoware_planning_msgs/msg/trajectory.hpp>
+#include <autoware_vehicle_msgs/msg/steering_report.hpp>
 #include <autoware_vehicle_msgs/msg/turn_indicators_report.hpp>
 #include <nav_msgs/msg/odometry.hpp>
 #include <unique_identifier_msgs/msg/uuid.hpp>
@@ -58,6 +59,7 @@ using autoware_perception_msgs::msg::PredictedObjects;
 using autoware_perception_msgs::msg::TrackedObjects;
 using autoware_planning_msgs::msg::LaneletRoute;
 using autoware_planning_msgs::msg::Trajectory;
+using autoware_vehicle_msgs::msg::SteeringReport;
 using autoware_vehicle_msgs::msg::TurnIndicatorsCommand;
 using autoware_vehicle_msgs::msg::TurnIndicatorsReport;
 using nav_msgs::msg::Odometry;
@@ -81,7 +83,15 @@ struct RoadBorderAvoidanceDebug
 
 struct PlannerOutput
 {
-  Trajectory trajectory;
+  /// The trajectory to publish, or nullopt when this cycle is skipped.
+  ///
+  /// Unset when the trajectory optimization was attempted and did not produce a solution.
+  /// The raw model output is not a usable fallback: it is pose-only and its timing carries
+  /// no velocity profile consistent with the current ego state, so publishing it would hand
+  /// the controller a trajectory the optimization never validated. Skipping the cycle keeps
+  /// the previously published trajectory in effect until the next solve succeeds.
+  std::optional<Trajectory> trajectory;
+  /// Candidates whose optimization succeeded. Empty when none did.
   CandidateTrajectories candidate_trajectories;
   PredictedObjects predicted_objects;
   TurnIndicatorsCommand turn_indicators_command;
@@ -94,6 +104,8 @@ struct PlannerOutput
 
 struct MLPlannerParams
 {
+  std::string base_model_directory;
+  std::string onnx_model_filename;
   std::string model_path;
   std::string plugins_path;
   std::string backend;
@@ -104,10 +116,10 @@ struct MLPlannerParams
   double traffic_light_group_msg_timeout_seconds;
   int batch_size;
   std::vector<double> noise_scale_list;
-  double line_string_max_step_m;
   optimization::TrajectoryOptimizationParams trajectory_optimization;
   postprocess::RoadBorderAvoidanceParams road_border_avoidance;
   postprocess::StopPointFixingParams stop_point_fixing;
+  double turn_indicator_hold_duration_sec;
 };
 
 /**
@@ -146,6 +158,14 @@ public:
   void update_params(const MLPlannerParams & params);
 
   /**
+   * @brief Resolve the ONNX path from base_model_directory and onnx_model_filename.
+   *
+   * ml_planner ships only the ONNX file. Switching a model is a directory change
+   * (and an optional filename change).
+   */
+  void resolve_model_paths();
+
+  /**
    * @brief Reference time of the current frame (stamp of the newest ego odometry).
    *
    * Only valid after create_input_data() succeeds.
@@ -164,6 +184,7 @@ public:
       std::shared_ptr<const autoware_perception_msgs::msg::TrafficLightGroupArray>> &
       traffic_signals,
     const std::vector<std::shared_ptr<const TurnIndicatorsReport>> & turn_indicators,
+    const std::vector<std::shared_ptr<const SteeringReport>> & steering_reports,
     const LaneletRoute::ConstSharedPtr & route_ptr);
 
   /**
@@ -172,6 +193,11 @@ public:
   preprocess::TensorMapResult create_input_data(const preprocess::FrameInputs & frame_inputs);
 
   const geometry_msgs::msg::Pose & ego_pose() const { return ego_history_.back().pose.pose; }
+
+  double current_steering_angle() const
+  {
+    return static_cast<double>(steering_history_.back().steering_tire_angle);
+  }
 
   /**
    * @brief Set the lanelet map context.
@@ -212,11 +238,14 @@ public:
    * @param timestamp The ROS time stamp for the messages.
    * @param generator_uuid The unique identifier for the planner instance.
    * @param current_steering_angle_rad Measured steering angle used by trajectory optimization.
+   * @param current_acceleration_mps2 Measured longitudinal acceleration used as the jerk-model
+   *        initial state. Zero is used when no acceleration sample is available.
    * @return PlannerOutput containing all output messages.
    */
   PlannerOutput create_planner_output(
     const InferenceOutput & inference_output, const rclcpp::Time & timestamp,
-    const UUID & generator_uuid, double current_steering_angle_rad);
+    const UUID & generator_uuid, double current_steering_angle_rad,
+    double current_acceleration_mps2);
 
   /**
    * @brief Get the first traffic light on the route for debugging.
@@ -229,7 +258,7 @@ public:
    * @brief Count valid elements in input data for diagnostics.
    *
    * @param input_data_map Input data map
-   * @param data_key Key to count (e.g., "lanes", "route_lanes", "intersection_area")
+   * @param data_key Key to count (e.g., "lanes", "route_waypoints", "intersection_area")
    * @return Count of valid elements
    */
   int64_t count_valid_elements(
@@ -261,11 +290,14 @@ private:
 
   // Postprocessing
   std::vector<preprocess::SelectedAgent> selected_agents_;
+  postprocess::TurnIndicatorHold turn_indicator_hold_;
 
   // Raw message history buffers, bounded to the model input time window.
   // All derived history data is computed statelessly from these buffers.
   utils::TimedBuffer<Odometry> ego_history_{
     HISTORY_WINDOW_S, [](const Odometry & msg) { return rclcpp::Time(msg.header.stamp); }};
+  utils::TimedBuffer<SteeringReport> steering_history_{
+    HISTORY_WINDOW_S, [](const SteeringReport & msg) { return rclcpp::Time(msg.stamp); }};
   utils::TimedBuffer<TurnIndicatorsReport> turn_indicators_history_{
     HISTORY_WINDOW_S, [](const TurnIndicatorsReport & msg) { return rclcpp::Time(msg.stamp); }};
   utils::TimedBuffer<TrackedObjects> objects_history_{

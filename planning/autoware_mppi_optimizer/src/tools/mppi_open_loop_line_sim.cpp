@@ -83,8 +83,8 @@ float wrapPi(const float yaw);
 
 struct SimPlantState
 {
-  float x{0.0F};
-  float y{0.0F};
+  double x{0.0};
+  double y{0.0};
   float yaw{0.0F};
   float velocity{0.0F};
   float acceleration{0.0F};
@@ -108,7 +108,6 @@ void printUsage(const char * argv0)
        "  --goal-x M           Goal x on the line [m] (default speed * duration)\n"
        "  --y-offset M         Initial lateral offset [m] (default 0.5)\n"
        "  --yaw-offset-deg DEG Initial heading error [deg] (default 0)\n"
-       "  --no-temporal-mpt    Seed u_nom from the geometric reference, not t-MPT\n"
        "  --no-delay           Zero acc/steer dead time in the MPPI plant\n"
        "  --plot               Run the matplotlib plotter after the sim\n"
        "  --help\n";
@@ -158,9 +157,17 @@ void loadParamsYaml(
 
   std::unordered_map<std::string, float *> cost_fields = {
     {"lambda", &cost.lambda},
-    {"speed_coeff", &cost.speed_coeff},
+    {"lambda_min", &cost.lambda_min},
+    {"lambda_max", &cost.lambda_max},
+    {"target_ess_ratio", &cost.target_ess_ratio},
+    {"lambda_adaptation_gain", &cost.lambda_adaptation_gain},
+    {"unsafe_rollout_fraction_threshold", &cost.unsafe_rollout_fraction_threshold},
+    {"cost_normalization_percentile", &cost.cost_normalization_percentile},
+    {"spatial_overspeed_coeff", &cost.spatial_overspeed_coeff},
     {"track_coeff", &cost.track_coeff},
     {"track_terminal_scale", &cost.track_terminal_scale},
+    {"terminal_error_coeff", &cost.terminal_error_coeff},
+    {"terminal_heading_coeff", &cost.terminal_heading_coeff},
     {"heading_coeff", &cost.heading_coeff},
     {"lateral_distance_coeff", &cost.lateral_distance_coeff},
     {"lateral_yaw_error_coeff", &cost.lateral_yaw_error_coeff},
@@ -174,12 +181,17 @@ void loadParamsYaml(
     {"accel_cmd_coeff", &cost.accel_cmd_coeff},
     {"steer_cmd_coeff", &cost.steer_cmd_coeff},
     {"steer_rate_coeff", &cost.steer_rate_coeff},
+    {"accel_cmd_rate_coeff", &cost.accel_cmd_rate_coeff},
+    {"steer_cmd_rate_coeff", &cost.steer_cmd_rate_coeff},
+
+    {"initial_steer_rate_coeff", &cost.initial_steer_rate_coeff},
     {"overlimit_coeff", &cost.overlimit_coeff},
     {"accel_cmd_std_dev", &cost.accel_cmd_std_dev},
     {"steer_cmd_std_dev", &cost.steer_cmd_std_dev},
     {"accel_cmd_noise_exponent", &cost.accel_cmd_noise_exponent},
     {"steer_cmd_noise_exponent", &cost.steer_cmd_noise_exponent},
     {"nominal_curvature_min_chord_length_m", &cost.nominal_curvature_min_chord_length_m},
+    {"nominal_curvature_fit_window_m", &cost.nominal_curvature_fit_window_m},
     {"lateral_acceleration_coeff", &cost.lateral_acceleration_coeff},
     {"lateral_jerk_coeff", &cost.lateral_jerk_coeff},
     {"longitudinal_jerk_coeff", &cost.longitudinal_jerk_coeff},
@@ -190,6 +202,30 @@ void loadParamsYaml(
     {"drivable_area_safe_margin", &cost.drivable_area_safe_margin},
     {"drivable_area_barrier_weight", &cost.drivable_area_barrier_weight},
     {"crash_contact_penalty", &cost.crash_contact_penalty},
+  };
+  std::unordered_map<std::string, float *> runtime_fields = {
+    {"dynamic_obstacle_horizon_s", &runtime.dynamic_obstacle_horizon_s},
+    {"steering_hold_reference_length_threshold_m",
+     &runtime.steering_hold_reference_length_threshold_m},
+    {"nominal_initial_steering_max_deviation_rad",
+     &runtime.nominal_initial_steering_max_deviation_rad},
+    {"last_control_warm_start_max_age_s", &runtime.last_control_warm_start_max_age_s},
+    {"last_control_warm_start_max_position_error_m",
+     &runtime.last_control_warm_start_max_position_error_m},
+    {"last_control_warm_start_max_yaw_error_rad",
+     &runtime.last_control_warm_start_max_yaw_error_rad},
+    {"last_control_warm_start_max_velocity_error_mps",
+     &runtime.last_control_warm_start_max_velocity_error_mps},
+    {"last_control_warm_start_max_reference_position_error_m",
+     &runtime.last_control_warm_start_max_reference_position_error_m},
+    {"last_control_warm_start_max_reference_yaw_error_rad",
+     &runtime.last_control_warm_start_max_reference_yaw_error_rad},
+    {"last_control_warm_start_max_reference_velocity_error_mps",
+     &runtime.last_control_warm_start_max_reference_velocity_error_mps},
+    {"last_control_warm_start_stop_enter_velocity_mps",
+     &runtime.last_control_warm_start_stop_enter_velocity_mps},
+    {"last_control_warm_start_stop_exit_velocity_mps",
+     &runtime.last_control_warm_start_stop_exit_velocity_mps},
   };
 
   std::string line;
@@ -206,9 +242,7 @@ void loadParamsYaml(
     }
 
     if (const auto flag = parseBool(value)) {
-      if (key == "use_temporal_mpt_as_nominal") {
-        runtime.use_temporal_mpt_as_nominal = *flag;
-      } else if (key == "use_last_control_as_nominal") {
+      if (key == "use_last_control_as_nominal") {
         runtime.use_last_control_as_nominal = *flag;
       } else if (key == "enable_input_delay_compensation") {
         runtime.enable_input_delay_compensation = *flag;
@@ -218,12 +252,17 @@ void loadParamsYaml(
       continue;
     }
 
-    const auto it = cost_fields.find(key);
-    if (it == cost_fields.end()) {
+    const auto runtime_it = runtime_fields.find(key);
+    const auto cost_it = cost_fields.find(key);
+    if (runtime_it == runtime_fields.end() && cost_it == cost_fields.end()) {
       continue;
     }
     try {
-      *it->second = std::stof(value);
+      if (runtime_it != runtime_fields.end()) {
+        *runtime_it->second = std::stof(value);
+      } else {
+        *cost_it->second = std::stof(value);
+      }
     } catch (const std::exception &) {
     }
   }
@@ -286,6 +325,12 @@ void logVehicleParams(const FirstOrderDubinsMppiVehicleParams & vehicle)
             << " acc_delay=" << vehicle.acc_time_delay
             << " steer_delay=" << vehicle.steer_time_delay
             << " steer_rate_lim=" << vehicle.steer_rate_lim
+            << " max_lateral_jerk_mps3=" << vehicle.max_lateral_jerk_mps3
+            << " standstill_steer_rate_lim=" << vehicle.standstill_steer_rate_lim
+            << " restart_steer_command_rate_lim=" << vehicle.restart_steer_command_rate_lim
+            << " restart_steer_command_acceleration_lim="
+            << vehicle.restart_steer_command_acceleration_lim
+            << " restart_velocity_threshold_mps=" << vehicle.restart_velocity_threshold_mps
             << " vel_rate_lim=" << vehicle.vel_rate_lim << "\n";
 }
 
@@ -421,8 +466,8 @@ Odometry makeOdometry(const SimPlantState & plant, const float sim_time_s)
   odometry.header.frame_id = "map";
   odometry.child_frame_id = "base_link";
   odometry.header.stamp.sec = static_cast<int32_t>(sim_time_s);
-  odometry.header.stamp.nanosec = static_cast<uint32_t>(
-    (sim_time_s - static_cast<float>(odometry.header.stamp.sec)) * 1.0E9F);
+  odometry.header.stamp.nanosec =
+    static_cast<uint32_t>((sim_time_s - static_cast<float>(odometry.header.stamp.sec)) * 1.0E9F);
   odometry.pose.pose.position.x = plant.x;
   odometry.pose.pose.position.y = plant.y;
   odometry.pose.pose.orientation = quaternionFromYaw(plant.yaw);
@@ -530,7 +575,6 @@ int run(int argc, char ** argv)
   bool goal_x_set = false;
   float y_offset = 0.5F;
   float yaw_offset_rad = 0.0F;
-  bool no_temporal_mpt = false;
   bool no_delay = false;
   bool plot = false;
 
@@ -562,8 +606,6 @@ int run(int argc, char ** argv)
     } else if (arg == "--yaw-offset-deg") {
       yaw_offset_rad =
         std::stof(require_value("--yaw-offset-deg")) * static_cast<float>(M_PI) / 180.0F;
-    } else if (arg == "--no-temporal-mpt") {
-      no_temporal_mpt = true;
     } else if (arg == "--no-delay") {
       no_delay = true;
     } else if (arg == "--plot") {
@@ -592,7 +634,6 @@ int run(int argc, char ** argv)
   runtime.force_cold_start_each_step = false;
   runtime.skip_if_invalid = false;
   runtime.min_optimization_length = 0.0F;
-  runtime.use_temporal_mpt_as_nominal = true;
   runtime.use_last_control_as_nominal = true;
   runtime.prevent_reverse_velocity = true;
   runtime.enable_input_delay_compensation = false;
@@ -609,9 +650,6 @@ int run(int argc, char ** argv)
   runtime.ignore_road_borders = true;
   runtime.ignore_drivable_area = true;
   runtime.enable_debug_trajectory_log = false;
-  if (no_temporal_mpt) {
-    runtime.use_temporal_mpt_as_nominal = false;
-  }
   if (no_delay) {
     runtime.enable_input_delay_compensation = false;
   }
@@ -668,13 +706,7 @@ int run(int argc, char ** argv)
   const Trajectory fixed_reference = makeFixedStraightLinePath(goal_x, speed, ref_ds, steps);
   std::cerr << "Straight-line plant sim: steps=" << steps << " dt=" << kDt << " v=" << speed
             << " goal_x=" << goal_x << " y0=" << y_offset
-            << " t-MPT=" << (runtime.use_temporal_mpt_as_nominal ? "on" : "off")
             << " delay=" << (runtime.enable_input_delay_compensation ? "on" : "off") << "\n";
-  if (runtime.use_temporal_mpt_as_nominal && runtime.enable_input_delay_compensation) {
-    std::cerr << "NOTE: t-MPT OCP has no delay FIFOs; MPPI shifts its nominal by acc/steer delay "
-                 "steps before seeding u_nom.\n";
-  }
-
   autoware_perception_msgs::msg::TrackedObjects objects;
   autoware::mppi_optimizer::FirstOrderDubinsMppiKinematicLimits limits;
   const std::size_t reference_points = static_cast<std::size_t>(kHorizon);

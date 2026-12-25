@@ -32,6 +32,15 @@ Side<ProjectionsToBound> get_closest_boundary_segments_from_side(
   const TrajectoryPoints & ego_pred_traj, const BoundarySegmentsBySide & boundaries,
   const FootprintSideSegmentsArray & footprints_sides)
 {
+  return get_closest_boundary_segments_from_side(
+    ego_pred_traj, boundaries, footprints_sides, footprints_sides, 0.0);
+}
+
+Side<ProjectionsToBound> get_closest_boundary_segments_from_side(
+  const TrajectoryPoints & ego_pred_traj, const BoundarySegmentsBySide & boundaries,
+  const FootprintSideSegmentsArray & footprints_sides,
+  const FootprintSideSegmentsArray & low_boundary_footprints_sides, const double height_threshold_m)
+{
   Side<ProjectionsToBound> side;
   side.reserve_all(footprints_sides.size());
   Side<bool> has_passed_boundary{false, false};
@@ -43,14 +52,27 @@ Side<ProjectionsToBound> get_closest_boundary_segments_from_side(
     }
 
     const auto & fp = footprints_sides[i];
+    const auto & low_fp = low_boundary_footprints_sides[i];
 
     const auto front_seg = Segment2d(fp.left.first, fp.right.first);
     const auto rear_seg = Segment2d(fp.left.second, fp.right.second);
+    const auto low_front_seg = Segment2d(low_fp.left.first, low_fp.right.first);
+    const auto low_rear_seg = Segment2d(low_fp.left.second, low_fp.right.second);
 
     side.for_each([&](auto key_constant, auto & side_value) {
       constexpr SideKey side_key = key_constant.value;
+      const auto boundaries_by_height = separate_by_height(
+        boundaries[side_key], ego_pred_traj[i].pose.position, height_threshold_m);
+
       auto closest_bound = geometry_projection::find_closest_segment(
-        fp[side_key], front_seg, rear_seg, i, boundaries[side_key]);
+        fp[side_key], front_seg, rear_seg, i, boundaries_by_height.tall);
+      if (!boundaries_by_height.low.empty()) {
+        auto closest_low_bound = geometry_projection::find_closest_segment(
+          low_fp[side_key], low_front_seg, low_rear_seg, i, boundaries_by_height.low);
+        if (closest_low_bound.lat_dist < closest_bound.lat_dist) {
+          closest_bound = std::move(closest_low_bound);
+        }
+      }
 
       if (
         closest_bound.lat_dist > 0.0 &&
@@ -113,7 +135,43 @@ bool is_segment_within_ego_height(
   return height_diff < ego_height;
 }
 
-std::vector<SegmentWithIdx> find_closest_boundary_segments(
+double calc_boundary_height(
+  const autoware_utils_geometry::Segment3d & boundary_segment, const Point & ego_position)
+{
+  const auto & start = boundary_segment.first;
+  const auto & end = boundary_segment.second;
+
+  const Point2d direction{end.x() - start.x(), end.y() - start.y()};
+  const Point2d start_to_ego{ego_position.x - start.x(), ego_position.y - start.y()};
+
+  // A zero-length segment has no direction, so its start point is used.
+  const double ego_dot_direction = boost::geometry::dot_product(start_to_ego, direction);
+  const double squared_length = boost::geometry::dot_product(direction, direction);
+  const double ratio =
+    squared_length > 0.0 ? std::clamp(ego_dot_direction / squared_length, 0.0, 1.0) : 0.0;
+
+  const double boundary_z = start.z() + ratio * (end.z() - start.z());
+  return boundary_z - ego_position.z;
+}
+
+BoundarySegmentsByHeight separate_by_height(
+  const std::vector<Segment3dWithIdx> & segments, const Point & ego_position,
+  const double height_threshold_m)
+{
+  BoundarySegmentsByHeight result;
+  for (const auto & segment : segments) {
+    const bool is_low = height_threshold_m > 0.0 &&
+                        calc_boundary_height(segment.first, ego_position) < height_threshold_m;
+    if (is_low) {
+      result.low.push_back(segment);
+    } else {
+      result.tall.push_back(segment);
+    }
+  }
+  return result;
+}
+
+std::vector<Segment3dWithIdx> find_closest_boundary_segments(
   const UncrossableBoundariesRTree & rtree, const lanelet::LaneletMapPtr & lanelet_map_ptr,
   const UncrossableBoundaryDepartureParam & param, const Segment2d & ego_ref_segment,
   const Segment2d & ego_opposite_ref_segment, const double ego_z_position,
@@ -127,7 +185,7 @@ std::vector<SegmentWithIdx> find_closest_boundary_segments(
   std::vector<SegmentWithIdx> nearest_raw = rtree.query(
     Point2d{ego_ref_segment.first.x(), ego_ref_segment.first.y()}, param.max_lateral_rtree_queries);
 
-  std::vector<SegmentWithIdx> new_segments;
+  std::vector<Segment3dWithIdx> new_segments;
   for (const auto & nearest : nearest_raw) {
     const auto & id = nearest.second;
     if (unique_id.find(id) != unique_id.end()) {
@@ -144,7 +202,7 @@ std::vector<SegmentWithIdx> find_closest_boundary_segments(
 
     if (is_closest_to_boundary_segment(
           boundary_segment, ego_ref_segment, ego_opposite_ref_segment)) {
-      new_segments.emplace_back(boundary_segment, id);
+      new_segments.emplace_back(boundary_segment_3d, id);
     }
   }
   return new_segments;

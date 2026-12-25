@@ -211,7 +211,7 @@ minimum_rule_based_planner:
         default_value: 0.1
         description: time offset from current ego state to start path shifting [s]
         validation:
-          gt<>: [0.0]
+          gt_eq<>: [0.0]
 
       minimum_shift_length:
         type: double
@@ -400,12 +400,6 @@ minimum_rule_based_planner:
         type: double
         default_value: 0.3
         description: velocity threshold for target object to be considered as stopped [m/s]
-      max_lateral_velocity_th:
-        type: double
-        default_value: 1.0
-        description: maximum lateral velocity threshold for target object to be considered for obstacle stop [m/s]
-        validation:
-          bounds<>: [0.0, 10.0]
       safety_buffer:
         type: double
         default_value: 0.1
@@ -424,84 +418,34 @@ minimum_rule_based_planner:
         description: minimum height of pointcloud [m]
         validation:
           bounds<>: [0.0, 10.0]
-      lateral_margin:
-        car:
-          type: double
-          default_value: 0.2
-          description: Lateral margin on top of ego width for car objects [m]
-          validation:
-            bounds<>: [0.0, 10.0]
-          read_only: false
-        truck:
-          type: double
-          default_value: 0.2
-          description: Lateral margin on top of ego width for truck objects [m]
-          validation:
-            bounds<>: [0.0, 10.0]
-          read_only: false
-        bus:
-          type: double
-          default_value: 0.2
-          description: Lateral margin on top of ego width for bus objects [m]
-          validation:
-            bounds<>: [0.0, 10.0]
-          read_only: false
-        trailer:
-          type: double
-          default_value: 0.2
-          description: Lateral margin on top of ego width for trailer objects [m]
-          validation:
-            bounds<>: [0.0, 10.0]
-          read_only: false
-        motorcycle:
-          type: double
-          default_value: 0.2
-          description: Lateral margin on top of ego width for motorcycle objects [m]
-          validation:
-            bounds<>: [0.0, 10.0]
-          read_only: false
-        bicycle:
-          type: double
-          default_value: 0.2
-          description: Lateral margin on top of ego width for bicycle objects [m]
-          validation:
-            bounds<>: [0.0, 10.0]
-          read_only: false
-        pedestrian:
-          type: double
-          default_value: 0.2
-          description: Lateral margin on top of ego width for pedestrian objects [m]
-          validation:
-            bounds<>: [0.0, 10.0]
-          read_only: false
-        hazard:
-          type: double
-          default_value: 0.2
-          description: Lateral margin on top of ego width for hazard objects [m]
-          validation:
-            bounds<>: [0.0, 10.0]
-          read_only: false
-        structure:
-          type: double
-          default_value: 0.2
-          description: Lateral margin on top of ego width for structure pointcloud [m]
-          validation:
-            bounds<>: [0.0, 10.0]
-          read_only: false
-        vegetation:
-          type: double
-          default_value: 0.2
-          description: Lateral margin on top of ego width for vegetation pointcloud [m]
-          validation:
-            bounds<>: [0.0, 10.0]
-          read_only: false
-        unknown:
-          type: double
-          default_value: 0.2
-          description: Lateral margin on top of ego width for unknown objects and unclassified pointcloud [m]
-          validation:
-            bounds<>: [0.0, 10.0]
-          read_only: false
+      lateral_margin: &base_lateral_margin
+        base:
+          &default_margin {
+            type: double,
+            default_value: 0.1,
+            description: Per-class lateral margin on top of ego width,
+            validation: { bounds<>: [0.0, 10.0] },
+            read_only: false,
+          }
+        car: *default_margin
+        truck: *default_margin
+        bus: *default_margin
+        trailer: *default_margin
+        motorcycle: *default_margin
+        bicycle: *default_margin
+        pedestrian: *default_margin
+        hazard: *default_margin
+        structure: *default_margin
+        vegetation: *default_margin
+        unknown: *default_margin
+      low_velocity_lateral_margin: *base_lateral_margin
+      low_velocity_th:
+        type: double
+        default_value: 4.0
+        description: Ego trajectory velocity threshold to apply low-velocity lateral margins [m/s]
+        validation:
+          bounds<>: [0.0, 10.0]
+        read_only: false
     rss_params:
       enable:
         type: bool
@@ -560,12 +504,6 @@ minimum_rule_based_planner:
         type: double
         default_value: 1.5
         description: safety margin used in RSS calculation [m]
-        validation:
-          bounds<>: [0.0, 10.0]
-      lookahead_horizon:
-        type: double
-        default_value: 1.5
-        description: lookahead horizon used in RSS calculation [s]
         validation:
           bounds<>: [0.0, 10.0]
 
@@ -647,6 +585,18 @@ minimum_rule_based_planner:
       validation:
         bounds<>: [0.0, 10.0]
       read_only: false
+    pcd_height_buffer:
+      type: double
+      default_value: 0.5
+      description: height buffer to add above ego height [m]
+      validation:
+        bounds<>: [0.0, 10.0]
+    pcd_min_height:
+      type: double
+      default_value: 0.2
+      description: minimum height of pointcloud [m]
+      validation:
+        bounds<>: [0.0, 10.0]
 
   obstacle_slow_down:
     enable:
