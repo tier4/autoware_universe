@@ -21,6 +21,7 @@
 #include "autoware/ml_planner/utils/model_metadata.hpp"
 #include "autoware/ml_planner/utils/object_remap.hpp"
 #include "autoware/ml_planner/utils/utils.hpp"
+#include "autoware/ml_planner/utils/virtual_motion_experiment.hpp"
 
 #include <autoware_utils_uuid/uuid_helper.hpp>
 #include <rclcpp/duration.hpp>
@@ -35,6 +36,7 @@
 #include <functional>
 #include <memory>
 #include <optional>
+#include <stdexcept>
 #include <string>
 #include <unordered_map>
 #include <utility>
@@ -89,6 +91,10 @@ MLPlanner::MLPlanner(const rclcpp::NodeOptions & options)
     "~/debug/road_border_avoidance/shifted_point_count", 1);
   pub_pre_stop_fixing_trajectory_ =
     this->create_publisher<Trajectory>("~/debug/stop_point_fixing/unfixed_trajectory", 1);
+  pub_virtual_pose_ =
+    this->create_publisher<geometry_msgs::msg::PoseStamped>("~/debug/virtual_pose/pose", 1);
+  pub_virtual_pose_vehicle_marker_ =
+    this->create_publisher<MarkerArray>("~/debug/virtual_pose/vehicle_marker", 1);
 
   set_up_params();
   vehicle_info_ = autoware::vehicle_info_utils::VehicleInfoUtils(*this).getVehicleInfo();
@@ -219,6 +225,8 @@ void MLPlanner::set_up_params()
   opt.max_jerk_mps3 = this->declare_parameter<double>("trajectory_optimization.max_jerk_mps3", 5.0);
   opt.max_steering_rate_rps =
     this->declare_parameter<double>("trajectory_optimization.max_steering_rate_rps", 1.0);
+  opt.steering_angle_margin_rad =
+    this->declare_parameter<double>("trajectory_optimization.steering_angle_margin_rad", 0.0);
   opt.max_lateral_acceleration_mps2 =
     this->declare_parameter<double>("trajectory_optimization.max_lateral_acceleration_mps2", 3.0);
   opt.max_sqp_iterations =
@@ -274,6 +282,21 @@ void MLPlanner::set_up_params()
 
   params_.turn_indicator_hold_duration_sec =
     this->declare_parameter<double>("turn_indicator_hold_duration_sec", 0.0);
+  // virtual pose params
+  auto & virtual_pose = params_.virtual_pose;
+  virtual_pose.enable = this->declare_parameter<bool>("virtual_pose.enable", false);
+  virtual_pose.max_longitudinal_error_m =
+    this->declare_parameter<double>("virtual_pose.max_longitudinal_error_m", 5.0);
+  virtual_pose.max_lateral_error_m =
+    this->declare_parameter<double>("virtual_pose.max_lateral_error_m", 3.0);
+  virtual_pose.max_yaw_error_deg =
+    this->declare_parameter<double>("virtual_pose.max_yaw_error_deg", 20.0);
+  virtual_pose.hold_max_speed_mps =
+    this->declare_parameter<double>("virtual_pose.hold_max_speed_mps", 0.1);
+  virtual_pose.hold_position_tolerance_m =
+    this->declare_parameter<double>("virtual_pose.hold_position_tolerance_m", 0.2);
+  virtual_pose.hold_yaw_tolerance_deg =
+    this->declare_parameter<double>("virtual_pose.hold_yaw_tolerance_deg", 0.5);
 
   // planning factor params
   planning_factor_params_.enable_stop =
@@ -294,6 +317,20 @@ void MLPlanner::set_up_params()
     this->declare_parameter<bool>("debug_params.publish_debug_route", true);
   debug_params_.publish_debug_linestrings =
     this->declare_parameter<bool>("debug_params.publish_debug_linestrings", true);
+  // Keep the existing experiment GUI parameter contract. ML intervention is unsupported here.
+  const double inference_steering_blend =
+    this->declare_parameter<double>("virtual_pose.experiment.inference_steering_blend", 0.0);
+  const double inference_yaw_rate_blend =
+    this->declare_parameter<double>("virtual_pose.experiment.inference_yaw_rate_blend", 0.0);
+  debug_params_.experiment_optimizer_steering_blend =
+    this->declare_parameter<double>("virtual_pose.experiment.optimizer_steering_blend", 0.0);
+  if (
+    inference_steering_blend != 0.0 || inference_yaw_rate_blend != 0.0 ||
+    !utils::motion_experiment::valid_blend(debug_params_.experiment_optimizer_steering_blend)) {
+    throw std::invalid_argument(
+      "optimizer-only experiment: inference blends must be zero; optimizer blend must be in [0, "
+      "1]");
+  }
 }
 
 void MLPlanner::fill_model_key_values()
@@ -419,6 +456,8 @@ SetParametersResult MLPlanner::on_parameter(const std::vector<rclcpp::Parameter>
   update_param<double>(
     parameters, "trajectory_optimization.max_steering_rate_rps", opt.max_steering_rate_rps);
   update_param<double>(
+    parameters, "trajectory_optimization.steering_angle_margin_rad", opt.steering_angle_margin_rad);
+  update_param<double>(
     parameters, "trajectory_optimization.max_lateral_acceleration_mps2",
     opt.max_lateral_acceleration_mps2);
   update_param<int>(
@@ -467,6 +506,20 @@ SetParametersResult MLPlanner::on_parameter(const std::vector<rclcpp::Parameter>
 
   update_param<double>(
     parameters, "turn_indicator_hold_duration_sec", new_params.turn_indicator_hold_duration_sec);
+  auto & virtual_pose = new_params.virtual_pose;
+  update_param<bool>(parameters, "virtual_pose.enable", virtual_pose.enable);
+  update_param<double>(
+    parameters, "virtual_pose.max_longitudinal_error_m", virtual_pose.max_longitudinal_error_m);
+  update_param<double>(
+    parameters, "virtual_pose.max_lateral_error_m", virtual_pose.max_lateral_error_m);
+  update_param<double>(
+    parameters, "virtual_pose.max_yaw_error_deg", virtual_pose.max_yaw_error_deg);
+  update_param<double>(
+    parameters, "virtual_pose.hold_max_speed_mps", virtual_pose.hold_max_speed_mps);
+  update_param<double>(
+    parameters, "virtual_pose.hold_position_tolerance_m", virtual_pose.hold_position_tolerance_m);
+  update_param<double>(
+    parameters, "virtual_pose.hold_yaw_tolerance_deg", virtual_pose.hold_yaw_tolerance_deg);
 
   update_param<bool>(
     parameters, "planning_factor.enable_stop", new_planning_factor_params.enable_stop);
@@ -489,6 +542,15 @@ SetParametersResult MLPlanner::on_parameter(const std::vector<rclcpp::Parameter>
   update_param<bool>(
     parameters, "debug_params.publish_debug_linestrings",
     new_debug_params.publish_debug_linestrings);
+  double inference_steering_blend = 0.0;
+  double inference_yaw_rate_blend = 0.0;
+  update_param<double>(
+    parameters, "virtual_pose.experiment.inference_steering_blend", inference_steering_blend);
+  update_param<double>(
+    parameters, "virtual_pose.experiment.inference_yaw_rate_blend", inference_yaw_rate_blend);
+  update_param<double>(
+    parameters, "virtual_pose.experiment.optimizer_steering_blend",
+    new_debug_params.experiment_optimizer_steering_blend);
 
   auto failure = [](const std::string & reason) {
     SetParametersResult result;
@@ -496,6 +558,13 @@ SetParametersResult MLPlanner::on_parameter(const std::vector<rclcpp::Parameter>
     result.reason = reason;
     return result;
   };
+  if (
+    inference_steering_blend != 0.0 || inference_yaw_rate_blend != 0.0 ||
+    !utils::motion_experiment::valid_blend(new_debug_params.experiment_optimizer_steering_blend)) {
+    return failure(
+      "optimizer-only experiment: inference blends must be zero; optimizer blend must be in [0, "
+      "1]");
+  }
   if (requested_build_only != params_.build_only) {
     return failure("build_only is a startup-only parameter and cannot be changed at runtime");
   }
@@ -573,6 +642,13 @@ SetParametersResult MLPlanner::on_parameter(const std::vector<rclcpp::Parameter>
     opt.max_sqp_iterations < 1) {
     return failure("trajectory optimization limits and max_sqp_iterations must be positive");
   }
+  if (
+    opt.steering_angle_margin_rad < 0.0 ||
+    opt.steering_angle_margin_rad >= vehicle_info_.max_steer_angle_rad) {
+    return failure(
+      "trajectory_optimization.steering_angle_margin_rad must be non-negative and below the "
+      "vehicle's max_steer_angle");
+  }
   {
     const auto & temporal = opt.temporal_consistency;
     if (
@@ -596,6 +672,12 @@ SetParametersResult MLPlanner::on_parameter(const std::vector<rclcpp::Parameter>
   }
   if (new_params.turn_indicator_hold_duration_sec < 0.0) {
     return failure("turn_indicator_hold_duration_sec must be non-negative");
+  }
+  if (
+    virtual_pose.max_longitudinal_error_m < 0.0 || virtual_pose.max_lateral_error_m < 0.0 ||
+    virtual_pose.max_yaw_error_deg < 0.0 || virtual_pose.hold_max_speed_mps < 0.0 ||
+    virtual_pose.hold_position_tolerance_m < 0.0 || virtual_pose.hold_yaw_tolerance_deg < 0.0) {
+    return failure("virtual pose reset limits and hold tolerances must be non-negative");
   }
 
   const bool reload_model = new_params.base_model_directory != params_.base_model_directory ||
@@ -694,6 +776,27 @@ void MLPlanner::publish_debug_markers(
       road_border_markers.markers.end());
     pub_linestring_marker_->publish(map_markers);
   }
+
+  if (params_.virtual_pose.enable) {
+    // Red at the virtual pose while it applies, yellow on the vehicle while it waits for Autoware
+    // to drive (manual mode, an override).
+    const bool active = core_->virtual_pose_active();
+    if (active) {
+      geometry_msgs::msg::PoseStamped virtual_pose;
+      virtual_pose.header.stamp = timestamp;
+      virtual_pose.header.frame_id = "map";
+      virtual_pose.pose = core_->ego_pose();
+      pub_virtual_pose_->publish(virtual_pose);
+    }
+    MarkerArray vehicle_marker;
+    vehicle_marker.markers.push_back(utils::create_vehicle_marker(
+      core_->ego_pose(), vehicle_info_, vehicle_mesh_, timestamp,
+      rclcpp::Duration::from_seconds(0.2),
+      active ? std::array<float, 4>{1.0f, 0.1f, 0.1f, 0.4f}
+             : std::array<float, 4>{1.0f, 0.9f, 0.1f, 0.4f},
+      "virtual_pose_vehicle"));
+    pub_virtual_pose_vehicle_marker_->publish(vehicle_marker);
+  }
 }
 
 void MLPlanner::on_timer()
@@ -740,6 +843,18 @@ void MLPlanner::on_timer()
   auto turn_indicators_ptr = sub_turn_indicators_.take_data();
   auto steering_reports = sub_steering_.take_data();
   auto acceleration_ptr = sub_acceleration_.take_data();
+  if (const auto control_mode_ptr = sub_control_mode_.take_data()) {
+    control_mode_ = control_mode_ptr->mode;
+  }
+  if (const auto robot_description = sub_robot_description_.take_data()) {
+    vehicle_mesh_ = utils::find_link_mesh(robot_description->data, "base_link");
+  }
+  if (params_.virtual_pose.enable && !control_mode_) {
+    RCLCPP_WARN_THROTTLE(
+      get_logger(), *this->get_clock(), constants::LOG_THROTTLE_INTERVAL_MS,
+      "Control mode is not available: the virtual pose stays on the vehicle");
+  }
+  core_->set_autoware_in_control(control_mode_ == ControlModeReport::AUTONOMOUS);
 
   if (traffic_signals.empty()) {
     RCLCPP_WARN_THROTTLE(
@@ -844,7 +959,51 @@ void MLPlanner::on_timer()
   inference_time_msg.data = inference_result->inference_time_ms;
   pub_inference_time_->publish(inference_time_msg);
 
-  const double current_steering_angle_rad = core_->current_steering_angle();
+  double current_steering_angle_rad = core_->current_steering_angle();
+  // Optimizer-only intervention, AFTER inference. No changes to any input tensor.
+  // With blend == 0 the original steering acquisition and output call are preserved.
+  if (
+    debug_params_.experiment_optimizer_steering_blend > 0.0 && core_->virtual_pose_active() &&
+    params_.trajectory_optimization.enable) {
+    const auto & ego = input_data_map.at("ego_agent_past");
+    const auto & history = buffer_result.value().ego_history;
+    const double measured = current_steering_angle_rad;
+    utils::motion_experiment::Estimate estimate;
+    // Normalization scales XY only; the yaw sin/cos columns are unchanged.
+    // Use the newest odometry speed, NOT the start service's overwritten tensor speed.
+    if (
+      ego.dimension() == 3 && ego.shape(0) > 0 && ego.shape(1) >= 3 &&
+      ego.shape(2) >= static_cast<size_t>(EGO_HISTORY_DIM) && !history.empty()) {
+      const size_t hi = ego.shape(1) - 1;
+      const size_t lo = hi - 2;
+      const double yaw_lo =
+        std::atan2(ego(0, lo, EGO_AGENT_PAST_IDX_SIN), ego(0, lo, EGO_AGENT_PAST_IDX_COS));
+      const double yaw_hi =
+        std::atan2(ego(0, hi, EGO_AGENT_PAST_IDX_SIN), ego(0, hi, EGO_AGENT_PAST_IDX_COS));
+      const double speed = static_cast<float>(history.back().twist.twist.linear.x);
+      estimate = utils::motion_experiment::estimate(
+        yaw_lo, yaw_hi, (hi - lo) * constants::PREDICTION_TIME_STEP_S, speed,
+        vehicle_info_.wheel_base_m, vehicle_info_.max_steer_angle_rad,
+        constants::MOVING_VELOCITY_THRESHOLD_MPS);
+      if (estimate.steering_valid && std::isfinite(measured)) {
+        current_steering_angle_rad = utils::motion_experiment::blend(
+          measured, estimate.steering, debug_params_.experiment_optimizer_steering_blend);
+      }
+    }
+    diagnostics_inference_->add_key_value("vp_exp_optimizer_only", 1);
+    diagnostics_inference_->add_key_value("vp_exp_active", 1);
+    diagnostics_inference_->add_key_value("vp_exp_inference_steering_blend", 0.0);
+    diagnostics_inference_->add_key_value("vp_exp_inference_yaw_rate_blend", 0.0);
+    diagnostics_inference_->add_key_value(
+      "vp_exp_optimizer_steering_blend", debug_params_.experiment_optimizer_steering_blend);
+    diagnostics_inference_->add_key_value("vp_exp_measured_optimizer_steering", measured);
+    diagnostics_inference_->add_key_value(
+      "vp_exp_estimated_steering_valid", estimate.steering_valid ? 1 : 0);
+    if (estimate.steering_valid) {
+      diagnostics_inference_->add_key_value("vp_exp_estimated_steering", estimate.steering);
+    }
+    diagnostics_inference_->add_key_value("vp_exp_optimizer_steering", current_steering_angle_rad);
+  }
   const double current_acceleration_mps2 =
     acceleration_ptr ? acceleration_ptr->accel.accel.linear.x : 0.0;
 
