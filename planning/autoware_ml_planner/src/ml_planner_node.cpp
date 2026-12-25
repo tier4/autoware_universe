@@ -21,6 +21,7 @@
 #include "autoware/ml_planner/utils/model_metadata.hpp"
 #include "autoware/ml_planner/utils/object_remap.hpp"
 #include "autoware/ml_planner/utils/utils.hpp"
+#include "autoware/ml_planner/utils/virtual_motion_experiment.hpp"
 
 #include <autoware_utils_uuid/uuid_helper.hpp>
 #include <rclcpp/duration.hpp>
@@ -35,6 +36,7 @@
 #include <functional>
 #include <memory>
 #include <optional>
+#include <stdexcept>
 #include <string>
 #include <unordered_map>
 #include <utility>
@@ -315,6 +317,20 @@ void MLPlanner::set_up_params()
     this->declare_parameter<bool>("debug_params.publish_debug_route", true);
   debug_params_.publish_debug_linestrings =
     this->declare_parameter<bool>("debug_params.publish_debug_linestrings", true);
+  // Keep the existing experiment GUI parameter contract. ML intervention is unsupported here.
+  const double inference_steering_blend =
+    this->declare_parameter<double>("virtual_pose.experiment.inference_steering_blend", 0.0);
+  const double inference_yaw_rate_blend =
+    this->declare_parameter<double>("virtual_pose.experiment.inference_yaw_rate_blend", 0.0);
+  debug_params_.experiment_optimizer_steering_blend =
+    this->declare_parameter<double>("virtual_pose.experiment.optimizer_steering_blend", 0.0);
+  if (
+    inference_steering_blend != 0.0 || inference_yaw_rate_blend != 0.0 ||
+    !utils::motion_experiment::valid_blend(debug_params_.experiment_optimizer_steering_blend)) {
+    throw std::invalid_argument(
+      "optimizer-only experiment: inference blends must be zero; optimizer blend must be in [0, "
+      "1]");
+  }
 }
 
 void MLPlanner::fill_model_key_values()
@@ -526,6 +542,15 @@ SetParametersResult MLPlanner::on_parameter(const std::vector<rclcpp::Parameter>
   update_param<bool>(
     parameters, "debug_params.publish_debug_linestrings",
     new_debug_params.publish_debug_linestrings);
+  double inference_steering_blend = 0.0;
+  double inference_yaw_rate_blend = 0.0;
+  update_param<double>(
+    parameters, "virtual_pose.experiment.inference_steering_blend", inference_steering_blend);
+  update_param<double>(
+    parameters, "virtual_pose.experiment.inference_yaw_rate_blend", inference_yaw_rate_blend);
+  update_param<double>(
+    parameters, "virtual_pose.experiment.optimizer_steering_blend",
+    new_debug_params.experiment_optimizer_steering_blend);
 
   auto failure = [](const std::string & reason) {
     SetParametersResult result;
@@ -533,6 +558,13 @@ SetParametersResult MLPlanner::on_parameter(const std::vector<rclcpp::Parameter>
     result.reason = reason;
     return result;
   };
+  if (
+    inference_steering_blend != 0.0 || inference_yaw_rate_blend != 0.0 ||
+    !utils::motion_experiment::valid_blend(new_debug_params.experiment_optimizer_steering_blend)) {
+    return failure(
+      "optimizer-only experiment: inference blends must be zero; optimizer blend must be in [0, "
+      "1]");
+  }
   if (requested_build_only != params_.build_only) {
     return failure("build_only is a startup-only parameter and cannot be changed at runtime");
   }
@@ -927,7 +959,51 @@ void MLPlanner::on_timer()
   inference_time_msg.data = inference_result->inference_time_ms;
   pub_inference_time_->publish(inference_time_msg);
 
-  const double current_steering_angle_rad = core_->current_steering_angle();
+  double current_steering_angle_rad = core_->current_steering_angle();
+  // Optimizer-only intervention, AFTER inference. No changes to any input tensor.
+  // With blend == 0 the original steering acquisition and output call are preserved.
+  if (
+    debug_params_.experiment_optimizer_steering_blend > 0.0 && core_->virtual_pose_active() &&
+    params_.trajectory_optimization.enable) {
+    const auto & ego = input_data_map.at("ego_agent_past");
+    const auto & history = buffer_result.value().ego_history;
+    const double measured = current_steering_angle_rad;
+    utils::motion_experiment::Estimate estimate;
+    // Normalization scales XY only; the yaw sin/cos columns are unchanged.
+    // Use the newest odometry speed, NOT the start service's overwritten tensor speed.
+    if (
+      ego.dimension() == 3 && ego.shape(0) > 0 && ego.shape(1) >= 3 &&
+      ego.shape(2) >= static_cast<size_t>(EGO_HISTORY_DIM) && !history.empty()) {
+      const size_t hi = ego.shape(1) - 1;
+      const size_t lo = hi - 2;
+      const double yaw_lo =
+        std::atan2(ego(0, lo, EGO_AGENT_PAST_IDX_SIN), ego(0, lo, EGO_AGENT_PAST_IDX_COS));
+      const double yaw_hi =
+        std::atan2(ego(0, hi, EGO_AGENT_PAST_IDX_SIN), ego(0, hi, EGO_AGENT_PAST_IDX_COS));
+      const double speed = static_cast<float>(history.back().twist.twist.linear.x);
+      estimate = utils::motion_experiment::estimate(
+        yaw_lo, yaw_hi, (hi - lo) * constants::PREDICTION_TIME_STEP_S, speed,
+        vehicle_info_.wheel_base_m, vehicle_info_.max_steer_angle_rad,
+        constants::MOVING_VELOCITY_THRESHOLD_MPS);
+      if (estimate.steering_valid && std::isfinite(measured)) {
+        current_steering_angle_rad = utils::motion_experiment::blend(
+          measured, estimate.steering, debug_params_.experiment_optimizer_steering_blend);
+      }
+    }
+    diagnostics_inference_->add_key_value("vp_exp_optimizer_only", 1);
+    diagnostics_inference_->add_key_value("vp_exp_active", 1);
+    diagnostics_inference_->add_key_value("vp_exp_inference_steering_blend", 0.0);
+    diagnostics_inference_->add_key_value("vp_exp_inference_yaw_rate_blend", 0.0);
+    diagnostics_inference_->add_key_value(
+      "vp_exp_optimizer_steering_blend", debug_params_.experiment_optimizer_steering_blend);
+    diagnostics_inference_->add_key_value("vp_exp_measured_optimizer_steering", measured);
+    diagnostics_inference_->add_key_value(
+      "vp_exp_estimated_steering_valid", estimate.steering_valid ? 1 : 0);
+    if (estimate.steering_valid) {
+      diagnostics_inference_->add_key_value("vp_exp_estimated_steering", estimate.steering);
+    }
+    diagnostics_inference_->add_key_value("vp_exp_optimizer_steering", current_steering_angle_rad);
+  }
   const double current_acceleration_mps2 =
     acceleration_ptr ? acceleration_ptr->accel.accel.linear.x : 0.0;
 

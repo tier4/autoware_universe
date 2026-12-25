@@ -76,6 +76,10 @@
       hold_max_speed_mps: 0.1        # hold the virtual pose below this speed [m/s]
       hold_position_tolerance_m: 0.2  # the hold ends once the vehicle has moved this far [m]
       hold_yaw_tolerance_deg: 0.5     # ... or turned this much [deg]
+      experiment:
+        inference_steering_blend: 0.0  # must stay 0: the model inputs are never changed
+        inference_yaw_rate_blend: 0.0  # must stay 0: the model inputs are never changed
+        optimizer_steering_blend: 0.0  # 0 = optimizer starts from the measured steering; 1 = from the steering estimated from the virtual-pose yaw history [0, 1]
     planning_factor:
       enable_stop: true
       enable_slowdown: false

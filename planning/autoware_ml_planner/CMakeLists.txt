@@ -152,6 +152,7 @@ if(BUILD_TESTING)
     test/route_waypoints_test.cpp
     test/turn_indicator_hold_test.cpp
     test/utils_test.cpp
+    test/virtual_motion_experiment_test.cpp
     test/virtual_pose_test.cpp
   )
 

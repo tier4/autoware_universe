@@ -77,6 +77,7 @@ struct MLPlannerDebugParams
   bool publish_debug_route{true};
   bool publish_debug_map{false};
   bool publish_debug_linestrings{true};
+  double experiment_optimizer_steering_blend{0.0};
 };
 
 struct MLPlannerPlanningFactorParams

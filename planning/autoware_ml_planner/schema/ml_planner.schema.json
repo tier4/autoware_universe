@@ -405,6 +405,32 @@
               "default": 0.5,
               "minimum": 0.0,
               "description": "The hold ends once the vehicle has turned this much [deg]"
+            },
+            "experiment": {
+              "type": "object",
+              "properties": {
+                "inference_steering_blend": {
+                  "type": "number",
+                  "default": 0.0,
+                  "minimum": 0.0,
+                  "maximum": 0.0,
+                  "description": "Reserved; must be 0 (the model inputs are never changed)"
+                },
+                "inference_yaw_rate_blend": {
+                  "type": "number",
+                  "default": 0.0,
+                  "minimum": 0.0,
+                  "maximum": 0.0,
+                  "description": "Reserved; must be 0 (the model inputs are never changed)"
+                },
+                "optimizer_steering_blend": {
+                  "type": "number",
+                  "default": 0.0,
+                  "minimum": 0.0,
+                  "maximum": 1.0,
+                  "description": "While the virtual pose is active, blend of the optimizer start steering between the measured steering (0) and the steering estimated from the yaw rate of the virtual-pose history (1)"
+                }
+              }
             }
           },
           "required": ["enable"]
